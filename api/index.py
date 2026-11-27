@@ -6,7 +6,7 @@ import time
 import random
 import logging
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Union
+from typing import List, Dict, Any, Literal, Optional, Union
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -27,6 +27,23 @@ if not MODEL_DIR.exists():
     MODEL_DIR = PROJECT_ROOT / "trained_models" / "production"
 
 ONNX_MODEL_PATH = MODEL_DIR / "model.onnx"
+
+
+def _load_shared(module_name: str, rel_path: str):
+    """Load a dependency-free module from the signbridge package by path (avoids heavy package imports)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(module_name, PROJECT_ROOT / rel_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+try:
+    _vocab = _load_shared("sb_vocabulary", "signbridge/inference/vocabulary.py")
+    _grammar = _load_shared("sb_asl_grammar", "signbridge/language/asl_grammar.py")
+except Exception as _e:  # keep the serverless API alive even if the shared files are missing
+    logging.getLogger("signbridge-api").warning("Shared modules unavailable: %s", _e)
+    _vocab = _grammar = None
 CLASS_NAMES_PATH = MODEL_DIR / "class_names.json"
 DEMO_GLOSSES_PATH = MODEL_DIR / "signbridge_final_demo_glosses.csv"
 if not DEMO_GLOSSES_PATH.exists():
@@ -318,6 +335,7 @@ class SequenceRequest(BaseModel):
     model_variant: str = "production"
     user_id: str = "default"
     personalization_enabled: bool = False
+    vocabulary: Literal["full", "conversation"] = "full"
 
 
 class FlatSequenceRequest(BaseModel):
@@ -330,6 +348,7 @@ class FlatSequenceRequest(BaseModel):
     model_variant: str = "production"
     user_id: str = "default"
     personalization_enabled: bool = False
+    vocabulary: Literal["full", "conversation"] = "full"
 
 
 class NLPSmoothRequest(BaseModel):
@@ -337,6 +356,7 @@ class NLPSmoothRequest(BaseModel):
     tokens: Optional[List[str]] = None
     api_key: Optional[str] = None
     mode: Optional[str] = "smooth"
+    hypotheses: Optional[List[List[Dict[str, Any]]]] = None
 
 
 class TTSRequest(BaseModel):
@@ -430,7 +450,13 @@ async def predict_sequence_endpoint(request: Union[SequenceRequest, FlatSequence
     try:
         seq_np = np.array(request.sequence, dtype=np.float32)
         top_k = request.top_k or 5
-        result = predictor.predict(seq_np, top_k=top_k)
+        if request.vocabulary == "conversation" and _vocab is not None and predictor.class_names:
+            names = tuple(predictor.class_names)
+            result = predictor.predict(seq_np, top_k=len(names))
+            result = _vocab.restrict_prediction(result, _vocab.conversation_glosses(names), top_k=top_k)
+            result["prediction"] = result.get("predicted_gloss")
+        else:
+            result = predictor.predict(seq_np, top_k=top_k)
         result["personalization"] = {"routed": False, "mode": "standard", "source": "model"}
         return JSONResponse(content=result)
     except Exception as e:
@@ -492,22 +518,23 @@ async def nlp_smooth_endpoint(req: NLPSmoothRequest):
                 "Authorization": f"Bearer {groq_api_key}",
                 "Content-Type": "application/json",
             }
-            prompt = (
-                "You are an expert American Sign Language (ASL) interpreter.\n"
-                "Convert the given sequence of ASL glosses into a single natural, fluent, grammatical English sentence.\n"
-                "Rules:\n"
-                "- Preserve the exact meaning and context of the glosses.\n"
-                "- Fix grammatical structure, word order, verb tenses, and missing articles/prepositions.\n"
-                "- Return ONLY the final English sentence without any explanation, notes, or quotes.\n\n"
-                f"ASL Glosses: {' '.join(glosses)}"
-            )
+            if _grammar is not None:
+                system_prompt = _grammar.TRANSLATION_SYSTEM_PROMPT
+                prompt = _grammar.build_translation_prompt(glosses, hypotheses=req.hypotheses)
+            else:
+                system_prompt = "You are a professional ASL interpreter. Translate ASL glosses to fluent English."
+                prompt = (
+                    "Convert the given sequence of ASL glosses into a single natural, fluent, grammatical English sentence. "
+                    "Return ONLY the sentence.\n\n"
+                    f"ASL Glosses: {' '.join(glosses)}"
+                )
             
             # Try supported Groq models in order
             for model_id in ["qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b"]:
                 payload = {
                     "model": model_id,
                     "messages": [
-                        {"role": "system", "content": "You are a professional ASL interpreter. Translate ASL glosses to fluent English."},
+                        {"role": "system", "content": system_prompt},
                         {"role": "user", "content": prompt}
                     ],
                     "temperature": 0.1,
@@ -516,7 +543,8 @@ async def nlp_smooth_endpoint(req: NLPSmoothRequest):
                 res = requests.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=payload, timeout=4.0)
                 if res.status_code == 200:
                     data = res.json()
-                    english = data["choices"][0]["message"].get("content", "").strip().strip('"\'')
+                    english = data["choices"][0]["message"].get("content", "") or ""
+                    english = re.sub(r"<think>[\s\S]*?</think>", "", english).strip().strip('"\'').strip()
                     if english:
                         latency = round((time.time() - start_time) * 1000, 1)
                         return {
