@@ -20,9 +20,9 @@ pinned: false
 
 ## 🤟 What Is SignBridge?
 
-SignBridge is a real-time **American Sign Language (ASL)** recognition system and interactive learning tool. It tracks hand landmarks via MediaPipe, classifies **2,731 ASL glosses** with a PyTorch GRU neural network, and runs behind a local **FastAPI** web interface.
+SignBridge is a real-time **American Sign Language (ASL)** recognition system and interactive learning tool. It tracks hand landmarks via MediaPipe, turns them into **476 kinematic features per frame**, classifies **2,731 ASL glosses** with an ensemble of a **Conformer** and a **Pyramid BiGRU** (both with sub-center ArcFace heads and a NO_SIGN detector), and serves everything through a **FastAPI** backend and a **Next.js** studio.
 
-A full benchmark sweep of the **ASL Citizen test set (32,941 samples)** is reproducible through the built-in verification suite. The production checkpoint — `BiGRUAttentionPoolingClassifier` with label-smoothing and cosine annealing — achieves **48.62% Top-1** and **72.89% Top-5** accuracy.
+On the full **ASL Citizen test set (32,941 clips from 11 signers never seen in training)**, the deployed model, **Ensemble V2**, reaches **71.89% Top-1** and **90.38% Top-5** accuracy in about **12 ms per window**. That is up from 34.84% Top-1 for the first GRU baseline, across 17 recorded experiments.
 
 ---
 
@@ -68,7 +68,10 @@ The frontend proxies `/api/*` to the backend on port 8001 (override with `SIGNBR
 
 | Capability | Details |
 |---|---|
-| 🎥 **Live webcam recognition** | 32-frame rolling buffer with ~40 ms inference on Apple Silicon |
+| 🎥 **Live webcam recognition** | 32-frame rolling buffer with ~12 ms ensemble inference (ONNX, Apple M2 Pro) |
+| 🔁 **Continuous signing & fingerspelling** | Motion-based sign segmentation and a CTC fingerspelling model |
+| 🙌 **Custom Sign Learner** | Teach a new sign from 3 samples, no retraining |
+| 🗣️ **Translation & speech** | Gloss → English (ASL grammar rules + LLM fallback chain) and offline Kokoro TTS |
 | 📁 **Video file inference** | Upload `.mp4`, `.mov`, or `.webm` for offline analysis |
 | 📚 **Interactive learning** | 2,731 glosses with demonstration videos and guided practice mode |
 | 🛠️ **Diagnostic overlay** | Press `D` to toggle live telemetry (hand tracking, buffer health, API latency) |
@@ -79,102 +82,119 @@ The frontend proxies `/api/*` to the backend on port 8001 (override with `SIGNBR
 
 ## 🧠 Model Architecture
 
-The recognition pipeline extracts **21 3D landmarks per hand** (42 keypoints x 3 coordinates = **126 features per frame**), applies wrist-centered and scale-invariant normalization, then feeds a 32-frame sequence into the GRU classifier.
+The recognition pipeline extracts **21 3D landmarks per hand** (42 keypoints x 3 coordinates = 126 values per frame) in the browser, stabilizes and normalizes them, expands them into **476 kinematic features per frame**, and classifies a 32-frame window with a two-model ensemble.
 
 ```
 🎥 Webcam Feed
     │
     ▼
-📷 MediaPipe Hands ──► 42 Landmarks x 3D
+📷 MediaPipe Hands (in the browser) ──► 42 Landmarks x 3D
     │
     ▼
-🔄 Rolling 32-Frame Buffer  (shape: 32 x 126)
+🔄 Rolling 32-Frame Window  (shape: 32 x 42 x 3)
     │
     ▼
-🎯 Wrist & Scale Normalization
+🎯 Hand-slot stabilization, wrist centering, palm-scale normalization
     │
     ▼
-🧠 PyTorch GRU Classifier
+📐 476-D kinematic features (coordinates, velocities, bone directions,
+   joint flexion, distances, palm normals, inter-hand and wrist motion)
+    │
+    ├──► 🧠 SignConformer (exp16)      ─┐
+    └──► 🧠 SignPyramidBiGRU (exp17)   ─┴─► weighted blend (0.55 / 0.45, T = 1.15)
     │
     ▼
-📊 Softmax ──► Ranked Gloss Predictions (Top-1 / Top-5)
+🚦 NO_SIGN gate (OOD head + motion statistics)
+    │
+    ▼
+📊 Ranked Gloss Predictions (Top-1 / Top-5) ──► English sentence ──► speech
 ```
 
-### 🏗️ Production Model: `BiGRUAttentionPoolingClassifier`
+### 🏗️ Production Model: Ensemble V2 (`trained_models/full_2731/ensemble_v2`)
 
-| Parameter | Value |
-|---|---|
-| 📐 Input shape | `[32, 126]` — 32 frames x (2 hands x 21 landmarks x 3) |
-| 🧠 Hidden units | 256 |
-| 🔁 GRU layers | 2 (bidirectional) |
-| 👁️ Attention | Temporal attention pooling |
-| 🎯 Classes | 2,731 |
-| 🔢 Parameters | 6,036,225 |
-| 💾 Checkpoint size | ~16 MB |
-| ⚡ Device | `mps` (Apple Silicon), `cuda` (NVIDIA), or `cpu` fallback |
+| Parameter | SignConformer (exp16) | SignPyramidBiGRU (exp17) |
+|---|---|---|
+| 📐 Input shape | `[32, 476]` | `[32, 476]` |
+| 🧠 Encoder | 4 Conformer blocks, 6 heads, width 384 | 3 residual BiGRU layers, hidden 320 |
+| 👁️ Pooling | Masked mean + max + attention → 512-D embedding | same |
+| 🎯 Head | Sub-center ArcFace (2,731 classes, 2 centres, s = 32, m = 0.30) + OOD head | same |
+| 🔢 Parameters | 14.04 M | 11.20 M |
+| ⚖️ Ensemble weight | 0.55 | 0.45 |
+
+Both models are exported to ONNX (FP32 and INT8), so the production backend runs **without PyTorch** in a 512 MB container. The predictor is selected automatically when `SIGNBRIDGE_USE_ONNX=1` is set or PyTorch is absent.
 
 ### ⚙️ Training Configuration
 
-| Setting | Value |
-|---|---|
-| 🔧 Optimizer | AdamW |
-| 📉 Loss | CrossEntropyLoss with label smoothing (0.1) |
-| 📈 Learning rate | 1e-3 (warmup) → cosine annealing to 1e-5 |
-| 📦 Batch size | 128 |
-| 🏆 Best epoch | 34 |
-| ⏱️ Total training time | ~62 minutes (single GPU) |
-| 🧹 Preprocessing | Wrist-relative centering, palm-scale normalization, 32-frame temporal resampling |
+| Setting | exp16 Conformer | exp17 Pyramid BiGRU |
+|---|---|---|
+| 🔧 Optimizer | AdamW, warm-up + cosine decay | AdamW, warm-up + cosine decay |
+| 📈 Peak / min learning rate | 1.1e-3 / 2e-5 | 1.3e-3 / 2e-5 |
+| 📦 Epochs / batch size | 38 / 256 | 30 / 256 |
+| 📉 Loss | ArcFace + label smoothing 0.08 + OOD BCE (0.35) | same + distillation from exp16 (0.35, T = 2.0) |
+| 🧹 Regularization | Dropout 0.2, DropPath 0.08, EMA 0.995 | Dropout 0.25, DropPath 0.08, EMA 0.995 |
+| 🎲 Augmentation | Mirroring, skeleton warp, rotation/scale/offset, hold extension, time masking, 32 synthetic NO_SIGN negatives per batch | same |
+| ⏱️ Training time (Apple M2 Pro, MPS) | 1.13 h | 0.61 h |
 
 ---
 
 ## 📊 Benchmark Results
 
-All numbers below were generated by `python -m signbridge.inference.verify_pipeline` against the full ASL Citizen test set (**32,941 samples**). Each experiment uses a different architecture or training strategy.
+All numbers below are on the official ASL Citizen test split (**32,941 clips, 2,731 glosses, 11 signers never seen in training or validation**). Model selection, ensemble weights, temperatures and the NO_SIGN threshold were chosen on the validation split only.
 
-### 📈 2731-Class Benchmark (ASL Citizen test split)
+### 🚢 Production Model: Ensemble V2 (exp16 + exp17)
 
-| Experiment | Architecture | Params | Epochs | Val Top-1 | Test Top-1 | Test Top-3 | Test Top-5 | Macro F1 |
-|---|---|---|---|---|---|---|---|---|
-| exp1_augmented_finetune | GRUClassifier | — | 25 | 47.16% | **36.56%** | 55.69% | 63.21% | 36.36% |
-| exp2_bigru_attention_pooling | BiGRUAttentionPoolingClassifier | 6,038,956 | 32 | 59.20% | 47.47% | 65.90% | 72.32% | 47.25% |
-| exp3_velocity | BiGRUAttentionPoolingClassifier | 6,232,492 | 34 | 57.68% | 45.69% | 65.05% | 71.62% | 45.41% |
-| exp4_masked_temporal | BiGRUMaskedAttentionPoolingClassifier | 6,038,956 | 35 | 57.48% | 43.05% | 61.98% | 68.89% | 42.91% |
-| exp5_label_smoothing_cosine | BiGRUAttentionPoolingClassifier | 6,038,956 | 34 | 60.68% | 48.62% | 66.92% | 72.89% | 48.43% |
-| exp6_class_balanced | BiGRUAttentionPoolingClassifier | 6,038,956 | 34 | 60.61% | 48.91% | 66.96% | 72.75% | 48.65% |
-| exp7_arcface | BiGRUArcFaceClassifier | 6,036,225 | 34 | 61.39% | 49.75% | 68.40% | **74.35%** | **49.82%** |
+| Metric | exp16 Conformer | exp17 Pyramid BiGRU | **Ensemble V2 (deployed)** |
+|---|---|---|---|
+| 🎯 Test Top-1 | 70.66% | 69.43% | **71.89%** |
+| 📊 Test Top-3 | 85.80% | 85.53% | **87.01%** |
+| 🎯 Test Top-5 | 89.27% | 89.22% | **90.38%** |
+| 📈 Macro F1 | 70.03% | 68.67% | **71.21%** |
+| ✅ Validation Top-1 / Top-5 | 77.36% / 93.36% | 76.52% / 93.54% | 78.53% / 94.24% |
+| 🪞 Mirrored input, Top-1 | 71.40% | 69.30% | 72.25% |
+| ✂️ 20% frames dropped, Top-1 | 71.65% | 70.65% | 72.75% |
+| 🚦 NO_SIGN AUROC | 0.99984 | 0.99952 | 0.99981 |
+| ⚡ Latency per 32-frame window | — | — | 11.87 ms mean (ONNX, M2 Pro) |
+
+Per-signer Top-1 ranges from 61.8% to 84.8% (Top-5: 84.3% to 97.7%). On 100 resting-hand streams the system produced zero false glosses.
+
+### 📈 2731-Class Experiment Series (ASL Citizen test split)
+
+| Experiment | Model | Test Top-1 | Test Top-3 | Test Top-5 | Macro F1 |
+|---|---|---|---|---|---|
+| Baseline | GRUClassifier (126-D coordinates) | 34.84% | — | 61.54% | — |
+| exp1_augmented_finetune | GRUClassifier | 36.56% | 55.69% | 63.21% | 36.36% |
+| exp2_bigru_attention_pooling | BiGRU + attention pooling | 47.47% | 65.90% | 72.32% | 47.25% |
+| exp3_velocity | BiGRU + attention pooling | 45.69% | 65.05% | 71.62% | 45.41% |
+| exp4_masked_temporal | Masked BiGRU | 43.05% | 61.98% | 68.89% | 42.91% |
+| exp5_label_smoothing_cosine | BiGRU + attention pooling | 48.62% | 66.92% | 72.89% | 48.43% |
+| exp6_class_balanced | BiGRU + attention pooling | 48.91% | 66.96% | 72.75% | 48.65% |
+| exp7_arcface | BiGRU + ArcFace | 49.75% | 68.40% | 74.35% | 49.82% |
+| exp8_domain_augmented | BiGRU + ArcFace | 49.20% | 68.50% | 74.72% | 49.07% |
+| exp9_true_arcface | BiGRU + ArcFace | 51.09% | 69.92% | 75.97% | 50.41% |
+| exp11_adapter_velocity | Adapter + BiGRU-ArcFace | 51.24% | 70.18% | 76.16% | 50.56% |
+| exp12_stgcn | ST-GCN + ArcFace | 31.91% | 49.12% | 56.34% | 30.35% |
+| exp13_arcface035_skeletonwarp | Adapter + BiGRU-ArcFace | 51.41% | 70.06% | 76.33% | 50.26% |
+| exp14c_combined | Adapter + BiGRU-ArcFace (261-D) | 52.70% | 71.41% | 77.46% | 51.87% |
+| exp17_pyramid_bigru | SignPyramidBiGRU (476-D) | 69.43% | 85.53% | 89.22% | 68.67% |
+| exp16_kinematic_conformer | SignConformer (476-D) | 70.66% | 85.80% | 89.27% | 70.03% |
+| **Ensemble V2 (deployed)** | **exp16 + exp17** | **71.89%** | **87.01%** | **90.38%** | **71.21%** |
 
 ### 📐 Benchmark Progression
 
-The chart below shows how the model evolved from the original GRU baseline through seven experiments:
-
 ```
-Accuracy (Test Top-1)
-  50% ┤
-  45% ┤         ███
-  40% ┤    █████████
-  35% ┤██████████████  (original baseline: 34.84%)
-  30% ┤
-      └─────────────────────
-      exp1   exp2   exp5   exp7
-       36.6%  47.5%  48.6%  49.8%
+Test Top-1
+  72% ┤                                         ●  71.9  Ensemble V2
+  70% ┤                                      ●     70.7  exp16 (476-D kinematic features)
+      ┊                                      ┊
+  52% ┤                           ●  ●  ●  ●       51–52.7  ArcFace, adapters, palm/inter-hand
+  48% ┤            ●  ●  ●                         47.5–49.8  BiGRU + attention, label smoothing
+  36% ┤   ●  ●                                     34.8–36.6  GRU baseline
+      └──────────────────────────────────────────
 ```
 
-The best model (**exp7_arcface**) — a BiGRU with ArcFace loss — reaches **49.75% Top-1** and **74.35% Top-5** accuracy, a **+14.9 percentage point** improvement over the original baseline.
+The biggest single jump (**52.70% → 70.66%**) came from replacing raw coordinates with 476-D kinematic features, together with a Conformer encoder and sub-center ArcFace. Describing the hand better mattered far more than further classifier tuning.
 
-### 🚢 Production Model: exp5_label_smoothing_cosine
-
-The deployed checkpoint (`trained_models/production/best_model.pth`) is based on **exp5**, selected for the best balance of Top-1 accuracy and stability:
-
-| Metric | Production Model |
-|---|---|
-| 🎯 Test Top-1 Accuracy | **48.62%** |
-| 📊 Test Top-3 Accuracy | 66.92% |
-| 🎯 Test Top-5 Accuracy | 72.89% |
-| 📈 Macro F1 | 48.43% |
-| 📈 Weighted F1 | 48.51% |
-| 🧪 Test samples | 32,941 |
-| 🏆 Best epoch | 34 |
-| ⚙️ Training config | AdamW, lr=1e-3, label smoothing=0.1, cosine annealing, batch size=128 |
+> The older exp5 BiGRU checkpoint (48.62% Top-1) is still kept at `trained_models/production/best_model.pth` as a PyTorch fallback, but the app routes the default model to Ensemble V2.
 
 ### 🔤 50-Class Subset Evaluation
 
@@ -190,7 +210,7 @@ Transfer learning from the 2,731-class checkpoint yields a **+7.5 pp** Top-1 imp
 
 ### 🔍 Notable Patterns
 
-- **Top-confusion pairs** (e.g., `CALENDAR1`↔`CALENDAR2`, `BRAVE`↔`HEALTH`, `HALLOWEEN1`↔`PEEKABOO`) reflect signs that are visually similar — this is expected behavior at the current accuracy level.
+- **Top-confusion pairs** for the deployed ensemble (e.g., `ART`↔`DRAW`, `RAZOR1`↔`SHAVE5`, `LIVE1`↔`ADDRESS`, `OR`↔`THEN`) are noun/verb pairs or signs that differ mainly in location or facial expression, which a hands-only model cannot fully see.
 - **Best-class examples** (e.g., `ZEBRA`, `WORKSHOP`, `YAWN2`, `PARANOID`) are consistently near or at 100% accuracy, indicating the model excels on distinctive gestures.
 - **Velocity features** (exp3) did not improve over the attention-pooling baseline, suggesting temporal dynamics are less discriminative than spatial handshape for this dataset.
 
@@ -235,14 +255,20 @@ The verification suite checks:
 ```
 signbridge/
 ├── signbridge/
-│   ├── preprocessing/      # 📷 MediaPipe landmark extraction & normalization
-│   ├── inference/          # 🧠 Model, predictor, verification suite
-│   └── web/                # 🌐 FastAPI backend, templates, CSS, JS
+│   ├── preprocessing/      # 📷 Landmarks, normalization, 476-D kinematic features
+│   ├── models/, training/  # 🧠 Conformer, Pyramid BiGRU, ArcFace, training loop
+│   ├── inference/          # 🔮 PyTorch & ONNX ensemble predictors, NO_SIGN gate, verification
+│   ├── continuous/         # 🔁 Stroke segmenter and decoder for continuous signing
+│   ├── fingerspelling/     # 🔤 CTC fingerspelling engine
+│   ├── personalization/    # 🙌 Custom Sign Learner
+│   ├── language/, tts/     # 🗣️ Gloss → English and text-to-speech
+│   └── web/                # 🌐 FastAPI backend
+├── signbridge-web/                 # 💻 Next.js studio frontend
 ├── trained_models/
 │   ├── best_gru_normalized.pth     # 📊 Original baseline (34.84% Top-1)
-│   ├── production/                 # 🚀 Deployed checkpoint (exp5, 48.62% Top-1)
+│   ├── production/                 # 🛟 Legacy exp5 fallback checkpoint (48.62% Top-1)
 │   ├── demo_50/                    # 🔤 50-class subset experiments
-│   └── full_2731/                  # 📈 2731-class benchmark experiments
+│   └── full_2731/                  # 📈 2731-class experiments + ensemble_v2 (deployed, 71.89% Top-1)
 ├── dataset/                        # 🗂️ ASL Citizen dataset (not in repo, ~46 GB)
 ├── docs/                           # 📖 Documentation and reference materials
 ├── requirements.txt
