@@ -46,16 +46,8 @@ class GroqLanguageService:
         elif not GROQ_AVAILABLE:
             self._init_error = "groq Python SDK not installed"
 
-        self.system_prompt = (
-            "You are an ASL gloss to natural English translator.\n"
-            "Convert the input ASL glosses into a single fluent, natural English sentence.\n"
-            "Rules:\n"
-            "- Preserve the exact meaning of unambiguous ASL glosses.\n"
-            "- When a slot lists uncertain visual alternatives [A|B|C], pick whichever candidate makes the best real-world semantic and grammatical sense.\n"
-            "- Correct grammar, verb tenses, and word order (e.g. ASL Topic-Comment / Time-First / WH-Final).\n"
-            "- Do NOT invent extra unrelated facts, names, or emotions.\n"
-            "- Return ONLY the final plain English sentence without thinking tags, explanation, or markdown."
-        )
+        from signbridge.language.asl_grammar import TRANSLATION_SYSTEM_PROMPT
+        self.system_prompt = TRANSLATION_SYSTEM_PROMPT
 
         # High-frequency fallback dictionary for local instant rules
         self.gloss_phrases = {

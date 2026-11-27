@@ -8,7 +8,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Union
+from typing import List, Dict, Any, Literal, Optional, Union
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +31,7 @@ except ImportError:
     _TORCH_AVAILABLE = False
 
 from signbridge.inference.onnx_predictor import KinematicEnsembleONNXPredictor
+from signbridge.inference.vocabulary import class_names_of, conversation_glosses, restrict_prediction
 from signbridge.continuous.session import ContinuousCSLRSessionManager
 from signbridge.personalization.manager import PersonalizationManager
 from signbridge.personalization.router import PersonalizationRouter
@@ -250,6 +251,7 @@ class SequenceRequest(BaseModel):
     model_variant: str = "production_exp7"
     user_id: str = "default"
     personalization_enabled: bool = False
+    vocabulary: Literal["full", "conversation"] = "full"
 
 
 class FlatSequenceRequest(BaseModel):
@@ -262,6 +264,7 @@ class FlatSequenceRequest(BaseModel):
     model_variant: str = "production_exp7"
     user_id: str = "default"
     personalization_enabled: bool = False
+    vocabulary: Literal["full", "conversation"] = "full"
 
 
 class FingerspellingRequest(BaseModel):
@@ -507,6 +510,14 @@ def _get_dictionary_cache() -> Optional[Dict[str, Any]]:
     return _dictionary_cache
 
 
+@app.get("/api/vocabulary/conversation")
+async def conversation_vocabulary_endpoint():
+    """Everyday signs used by Conversation mode (live recognition restricted to these)."""
+    predictor = get_predictor()
+    glosses = sorted(conversation_glosses(class_names_of(predictor)))
+    return JSONResponse(content={"count": len(glosses), "glosses": glosses})
+
+
 @app.get("/api/vocabulary")
 async def get_vocabulary(
     q: Optional[str] = Query(None, description="Search query string"),
@@ -678,7 +689,7 @@ async def predict_sequence_endpoint(request: Union[SequenceRequest, FlatSequence
                 detail=f"Expected shape (T, 42, 3) or (T, 126), got {sequence_np.shape}"
             )
 
-        result = predictor.predict_sequence(sequence_np, is_normalized=False, top_k=top_k)
+        result = _predict_with_vocabulary(predictor, sequence_np, top_k, request.vocabulary)
         _apply_personalization_override(
             result, sequence_np, request.user_id, request.personalization_enabled
         )
@@ -709,6 +720,7 @@ class ContinuousStreamRequest(BaseModel):
     auto_finalize_on_pause: bool = True
     auto_translate_on_pause: bool = True
     top_k: int = Field(default=5, ge=1, le=20)
+    vocabulary: Literal["full", "conversation"] = "full"
 
 
 class ContinuousFinalizeRequest(BaseModel):
@@ -718,6 +730,7 @@ class ContinuousFinalizeRequest(BaseModel):
     personalization_enabled: bool = True
     translate: bool = True
     clear_after: bool = True
+    vocabulary: Literal["full", "conversation"] = "full"
 
 
 class ContinuousResetRequest(BaseModel):
@@ -758,9 +771,18 @@ def _translate_gloss_sequence(
     }
 
 
-def _make_continuous_predict_fn(predictor: Any, user_id: str, personalization_enabled: bool):
+def _predict_with_vocabulary(predictor: Any, sequence: np.ndarray, top_k: int, vocabulary: str = "full") -> Dict[str, Any]:
+    """Run the predictor; in conversation mode, rank only the everyday-sign vocabulary."""
+    names = class_names_of(predictor)
+    if vocabulary != "conversation" or not names:
+        return predictor.predict_sequence(sequence, is_normalized=False, top_k=top_k)
+    res = predictor.predict_sequence(sequence, is_normalized=False, top_k=len(names))
+    return restrict_prediction(res, conversation_glosses(names), top_k=top_k)
+
+
+def _make_continuous_predict_fn(predictor: Any, user_id: str, personalization_enabled: bool, vocabulary: str = "full"):
     def _predict_fn(seq32: np.ndarray, k: int) -> Dict[str, Any]:
-        res = predictor.predict_sequence(seq32, is_normalized=False, top_k=k)
+        res = _predict_with_vocabulary(predictor, seq32, k, vocabulary)
         return _apply_personalization_override(res, seq32, user_id, personalization_enabled)
     return _predict_fn
 
@@ -781,7 +803,7 @@ async def continuous_stream_endpoint(req: ContinuousStreamRequest):
             raise HTTPException(status_code=400, detail=f"Expected (N, 42, 3) frames, got {arr.shape}")
 
         predictor = get_predictor(req.model_variant)
-        predict_fn = _make_continuous_predict_fn(predictor, req.user_id, req.personalization_enabled)
+        predict_fn = _make_continuous_predict_fn(predictor, req.user_id, req.personalization_enabled, req.vocabulary)
         state = _continuous_manager.push_frames(
             session_id=sess_id,
             frames=arr,
@@ -809,7 +831,7 @@ async def continuous_finalize_endpoint(req: ContinuousFinalizeRequest):
     try:
         sess_id = _safe_user_id(req.session_id)
         predictor = get_predictor(req.model_variant)
-        predict_fn = _make_continuous_predict_fn(predictor, req.user_id, req.personalization_enabled)
+        predict_fn = _make_continuous_predict_fn(predictor, req.user_id, req.personalization_enabled, req.vocabulary)
         out = _continuous_manager.finalize(sess_id, predict_fn=predict_fn, clear_after=req.clear_after)
         if req.translate and out.get("glosses"):
             out["translation"] = _translate_gloss_sequence(

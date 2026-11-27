@@ -76,6 +76,8 @@ export interface SignBridgePreferences {
   visualAlerts: boolean
   effectsLevel: "full" | "subtle" | "off"
   captionSize: "md" | "lg" | "xl"
+  /** Live recognition chooses only among ~100 everyday signs (more accurate, clearer sentences). */
+  conversationMode: boolean
 }
 
 export interface PipelineServiceState {
@@ -130,7 +132,8 @@ const DEFAULT_PREFERENCES: SignBridgePreferences = {
   haptics: true,
   visualAlerts: true,
   effectsLevel: "full",
-  captionSize: "lg"
+  captionSize: "lg",
+  conversationMode: true
 }
 
 const DEFAULT_PERSISTED: PersistedState = {

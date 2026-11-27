@@ -26,12 +26,8 @@ class QwenLanguageService:
         self.device = device or "cpu"
         self._is_initialized = False
         self._init_error = None
-        self.system_prompt = (
-            "You are an ASL gloss to natural English translator.\n"
-            "Convert the input ASL glosses into a single fluent, natural English sentence. "
-            "When an ambiguous slot lists candidates [A|B|C], choose the candidate that fits the sentence meaning best. "
-            "Output ONLY the final plain English sentence."
-        )
+        from signbridge.language.asl_grammar import TRANSLATION_SYSTEM_PROMPT
+        self.system_prompt = TRANSLATION_SYSTEM_PROMPT
 
         # Pre-compiled high-frequency ASL gloss to English mappings
         self.gloss_phrases = {

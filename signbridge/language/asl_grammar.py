@@ -369,6 +369,24 @@ def asl_rules_to_english(
     return sentence
 
 
+# Shared system prompt for the Groq and local Qwen translators.
+TRANSLATION_SYSTEM_PROMPT = (
+    "You translate ASL gloss sequences from a live sign-recognition camera into natural English.\n"
+    "The glosses come from a vision model and can contain one recognition mistake.\n"
+    "Rules:\n"
+    "- Output exactly ONE short, natural, everyday English sentence that a person would really say.\n"
+    "- Use ASL grammar: time words come first, topic before comment, question words (WHAT, WHERE, WHO, WHY, HOW) usually come last, ME means I, FINISH marks past tense, NOT negates the verb.\n"
+    "- When a slot lists alternatives [A|B|C] with scores, keep the highest-scored one unless it makes no sense with the other glosses; never pick NOT, NO or NEVER from alternatives (negation must be signed clearly).\n"
+    "- If one gloss clearly does not fit the meaning of the rest, drop it instead of forcing it in.\n"
+    "- Do not add names, facts or emotions that are not in the glosses.\n"
+    "- Never output a list of glosses, explanations, quotes, thinking tags or markdown. Only the sentence.\n"
+    "Examples:\n"
+    "ME WANT WATER BISON -> I want water.\n"
+    "YESTERDAY ME STORE GO FINISH -> I went to the store yesterday.\n"
+    "ME [WAIT(0.45)|WATER(0.40)] WANT -> I want water."
+)
+
+
 def build_translation_prompt(
     glosses: List[str],
     hypotheses: Optional[List[List[Dict[str, Any]]]] = None,

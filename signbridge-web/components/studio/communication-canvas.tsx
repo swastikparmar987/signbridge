@@ -534,6 +534,42 @@ export function CommunicationCanvas({
 
               <div className="space-y-1.5 border-t border-white/10 pt-3">
                 <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-white/50">
+                  Recognition
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={preferences.conversationMode}
+                  onClick={() => setPref({ conversationMode: !preferences.conversationMode })}
+                  className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-left text-white/85 hover:bg-white/10"
+                >
+                  <span>
+                    <span className="block">Conversation mode</span>
+                    <span className="block text-[10px] text-white/45">
+                      {preferences.conversationMode
+                        ? "About 100 everyday signs, most accurate"
+                        : "Off: all 2,731 signs"}
+                    </span>
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={[
+                      "relative h-5 w-9 shrink-0 rounded-full transition-colors",
+                      preferences.conversationMode ? "bg-amber-500" : "bg-white/15",
+                    ].join(" ")}
+                  >
+                    <span
+                      className={[
+                        "absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all",
+                        preferences.conversationMode ? "left-[18px]" : "left-0.5",
+                      ].join(" ")}
+                    />
+                  </span>
+                </button>
+              </div>
+
+              <div className="space-y-1.5 border-t border-white/10 pt-3">
+                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-white/50">
                   Feedback
                 </div>
                 {(

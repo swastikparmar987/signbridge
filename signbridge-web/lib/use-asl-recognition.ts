@@ -445,7 +445,8 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
             personalization_enabled:
               Boolean(preferencesRef.current.userId) && personalizationEnabledRef.current,
             translate: true,
-            clear_after: true
+            clear_after: true,
+            vocabulary: preferencesRef.current.conversationMode === false ? "full" : "conversation"
           })
         })
         if (finRes.ok && isMountedRef.current && modeRef.current === "Continuous") {
@@ -473,7 +474,8 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
             Boolean(preferencesRef.current.userId) && personalizationEnabledRef.current,
           auto_finalize_on_pause: true,
           auto_translate_on_pause: true,
-          top_k: 5
+          top_k: 5,
+          vocabulary: preferencesRef.current.conversationMode === false ? "full" : "conversation"
         })
       })
       if (!res.ok) return
@@ -626,6 +628,7 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
             model_variant: modelVariantRef.current,
             top_k: 5,
             mode: "word",
+            vocabulary: preferencesRef.current.conversationMode === false ? "full" : "conversation",
             user_id: preferencesRef.current.userId || "guest",
             personalization_enabled:
               Boolean(preferencesRef.current.userId) && personalizationEnabledRef.current
