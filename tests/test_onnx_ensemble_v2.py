@@ -90,7 +90,7 @@ import signbridge.web.app
 web_mod = sys.modules["signbridge.web.app"]
 
 tmp_pers = tempfile.mkdtemp(prefix="sb_onnx_test_")
-web_mod._personalization_manager.data_dir = Path(tmp_pers)
+sys.modules["signbridge.web.runtime"].personalization_manager.data_dir = Path(tmp_pers)
 try:
   with TestClient(web_mod.app) as client:
     h = client.get("/api/health")

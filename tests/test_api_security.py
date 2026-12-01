@@ -4,7 +4,6 @@ These run without model weights: every request here is rejected by validation
 before any model is loaded.
 """
 
-import importlib
 import io
 import unittest
 import unittest.mock
@@ -12,9 +11,8 @@ import unittest.mock
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-# `signbridge.web` re-exports the FastAPI instance as `app`, so load the module explicitly.
-web_app = importlib.import_module("signbridge.web.app")
-app = web_app.app
+from signbridge.web import config, inference
+from signbridge.web.app import app
 
 ALLOWED_ORIGIN = "https://signbridge-ebon.vercel.app"
 FOREIGN_ORIGIN = "https://evil.example.com"
@@ -50,7 +48,7 @@ class TestCorsPolicy(unittest.TestCase):
 
     def test_origins_can_be_overridden_by_env(self) -> None:
         with unittest.mock.patch.dict("os.environ", {"SIGNBRIDGE_CORS_ORIGINS": "https://a.test, https://b.test"}):
-            self.assertEqual(web_app._cors_origins(), ["https://a.test", "https://b.test"])
+            self.assertEqual(config.cors_origins(), ["https://a.test", "https://b.test"])
 
 
 class TestRequestLimits(unittest.TestCase):
@@ -60,7 +58,7 @@ class TestRequestLimits(unittest.TestCase):
 
     def test_sequence_with_too_many_frames_is_rejected(self) -> None:
         frame = [[0.0, 0.0, 0.0]] * 42
-        payload = {"sequence": [frame] * (web_app.MAX_SEQUENCE_FRAMES + 1)}
+        payload = {"sequence": [frame] * (config.MAX_SEQUENCE_FRAMES + 1)}
         resp = self.client.post("/api/predict/sequence", json=payload)
         self.assertEqual(resp.status_code, 422)
 
@@ -97,7 +95,7 @@ class TestRequestLimits(unittest.TestCase):
 
     def test_personalization_rejects_unsafe_user_id(self) -> None:
         with self.assertRaises(HTTPException) as ctx:
-            web_app._safe_user_id("../admin")
+            inference.safe_user_id("../admin")
         self.assertEqual(ctx.exception.status_code, 400)
 
 
@@ -122,7 +120,7 @@ class TestVideoUpload(unittest.TestCase):
         self.assertEqual(resp.status_code, 422)
 
     def test_oversized_upload_is_rejected(self) -> None:
-        with unittest.mock.patch.object(web_app, "MAX_UPLOAD_BYTES", 1024):
+        with unittest.mock.patch.object(config, "MAX_UPLOAD_BYTES", 1024):
             resp = self._upload("../../escape.mp4", b"0" * 4096)
         self.assertEqual(resp.status_code, 413)
 
@@ -130,8 +128,8 @@ class TestVideoUpload(unittest.TestCase):
 class TestErrorResponses(unittest.TestCase):
     def test_internal_error_hides_exception_details(self) -> None:
         secret = "db password is hunter2 at /srv/secret/path.py line 42"
-        with self.assertLogs(web_app.logger, level="ERROR"):
-            err = web_app._internal_error("Sequence prediction", RuntimeError(secret))
+        with self.assertLogs(inference.logger, level="ERROR"):
+            err = inference.internal_error("Sequence prediction", RuntimeError(secret))
         self.assertEqual(err.status_code, 500)
         self.assertNotIn("hunter2", err.detail)
         self.assertNotIn("/srv/secret", err.detail)

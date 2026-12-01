@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 web_app = importlib.import_module("signbridge.web.app")
+runtime = importlib.import_module("signbridge.web.runtime")
 
 CLASSES = ["HELLO", "WATER", "WANT1", "WANT2", "HELP", "DOCTOR", "APPLE", "ZEBRA", "THANKYOU", "YES"]
 # Fixed probability ranking returned by the fake model (sums to 1.0)
@@ -69,9 +70,9 @@ def fake():
 
 @pytest.fixture
 def client(monkeypatch, fake):
-    monkeypatch.setattr(web_app, "get_predictor", lambda *a, **k: fake)
-    monkeypatch.setattr(web_app, "_groq_service", FakeLLM())
-    monkeypatch.setattr(web_app, "_qwen_service", FakeLLM())
+    monkeypatch.setattr(runtime, "get_predictor", lambda *a, **k: fake)
+    monkeypatch.setattr(runtime, "groq_service", FakeLLM())
+    monkeypatch.setattr(runtime, "qwen_service", FakeLLM())
     return TestClient(web_app.app)
 
 
@@ -184,7 +185,7 @@ def test_predict_failure_returns_generic_error(client, monkeypatch, fake):
 
 
 def test_translation_uses_llm_when_available(client, monkeypatch):
-    monkeypatch.setattr(web_app, "_groq_service", FakeLLM("Hello, how are you?", available=True))
+    monkeypatch.setattr(runtime, "groq_service", FakeLLM("Hello, how are you?", available=True))
     data = client.post("/api/nlp/smooth", json={"glosses": ["HELLO", "HOW", "YOU"]}).json()
     assert data["english"] == "Hello, how are you?"
     assert data["status"] == "success"
