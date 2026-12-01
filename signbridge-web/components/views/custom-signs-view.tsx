@@ -28,6 +28,7 @@ import {
   setMediaPipeHandsListener
 } from "@/lib/mediapipe-hands"
 import { useSignBridgeStore } from "@/lib/signbridge-store"
+import { resampleTo32Frames } from "@/lib/frame-sampling"
 import { SignBridgeMascot } from "@/components/brand/signbridge-mascot"
 
 const QUICK_GLOSSES = [
@@ -48,16 +49,6 @@ function normalizeCustomGloss(raw: string): string {
     .replace(/[^A-Z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "")
     .slice(0, 40)
-}
-
-function resampleTo32Frames(frames: number[][][]): number[][][] {
-  const out: number[][][] = []
-  const lastIdx = Math.max(0, frames.length - 1)
-  for (let i = 0; i < 32; i++) {
-    const idx = Math.min(lastIdx, Math.round((i * lastIdx) / 31))
-    out.push(frames[idx])
-  }
-  return out
 }
 
 type WizardStep = "pick" | "record" | "test"

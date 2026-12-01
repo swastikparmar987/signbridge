@@ -8,6 +8,9 @@ import {
   sendVideoFrameToSharedHands,
   setMediaPipeHandsListener
 } from "@/lib/mediapipe-hands"
+import { resampleTo32Frames } from "@/lib/frame-sampling"
+
+export { resampleTo32Frames }
 
 const HANDS_OPTIONS = {
   maxNumHands: 2,
@@ -19,16 +22,6 @@ const HANDS_OPTIONS = {
 const CAPTURE_MS = 2200
 const COUNTDOWN_STEP_MS = 700
 const MIN_FRAMES = 10
-
-export function resampleTo32Frames(frames: number[][][]): number[][][] {
-  const out: number[][][] = []
-  const lastIdx = Math.max(0, frames.length - 1)
-  for (let i = 0; i < 32; i++) {
-    const idx = Math.min(lastIdx, Math.round((i * lastIdx) / 31))
-    out.push(frames[idx])
-  }
-  return out
-}
 
 /**
  * Webcam + MediaPipe hands with a timed sign capture.

@@ -1,8 +1,10 @@
 import unittest
 from pathlib import Path
 import numpy as np
-import pandas as pd
-import torch
+import pytest
+
+pd = pytest.importorskip("pandas")
+torch = pytest.importorskip("torch", reason="PyTorch parity tests need the training stack")
 
 from signbridge.inference.predictor import SignBridgePredictor
 from signbridge.preprocessing.normalize import normalize_sequence, normalize_hand

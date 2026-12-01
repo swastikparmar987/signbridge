@@ -61,13 +61,38 @@ app = FastAPI(
     version="1.0.0",
 )
 
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:3099",
+    "https://signbridge-ebon.vercel.app",
+)
+
+
+def _cors_origins() -> List[str]:
+    """Allowed browser origins; override with a comma-separated SIGNBRIDGE_CORS_ORIGINS."""
+    raw = os.environ.get("SIGNBRIDGE_CORS_ORIGINS", "")
+    origins = [o.strip() for o in raw.split(",") if o.strip()]
+    return origins or list(DEFAULT_CORS_ORIGINS)
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_cors_origins(),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "HEAD", "OPTIONS"],
+    allow_headers=["Content-Type"],
 )
+
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+ALLOWED_VIDEO_SUFFIXES = {".mp4", ".mov", ".webm", ".avi", ".m4v"}
+MAX_SEQUENCE_FRAMES = 512
+
+
+def _internal_error(context: str, exc: Exception) -> HTTPException:
+    """Log the full error server-side and return a generic message that leaks no internals."""
+    logger.exception("%s failed: %s", context, exc)
+    return HTTPException(status_code=500, detail=f"{context} failed. Please try again.")
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
@@ -242,7 +267,7 @@ async def startup_event():
 # -------------------------------------------------------------------
 
 class SequenceRequest(BaseModel):
-    sequence: List[List[List[float]]] = Field(..., description="Shape (T, 42, 3)")
+    sequence: List[List[List[float]]] = Field(..., max_length=MAX_SEQUENCE_FRAMES, description="Shape (T, 42, 3)")
     top_k: Optional[int] = Field(default=5, ge=1, le=20)
     mode: Optional[str] = Field(default=None, description="Capture mode for diagnostics")
     window_number: Optional[int] = Field(default=None, ge=1)
@@ -255,7 +280,7 @@ class SequenceRequest(BaseModel):
 
 
 class FlatSequenceRequest(BaseModel):
-    sequence: List[List[float]] = Field(..., description="Shape (T, 126)")
+    sequence: List[List[float]] = Field(..., max_length=MAX_SEQUENCE_FRAMES, description="Shape (T, 126)")
     top_k: Optional[int] = Field(default=5, ge=1, le=20)
     mode: Optional[str] = Field(default=None, description="Capture mode for diagnostics")
     window_number: Optional[int] = Field(default=None, ge=1)
@@ -268,13 +293,13 @@ class FlatSequenceRequest(BaseModel):
 
 
 class FingerspellingRequest(BaseModel):
-    sequence: List[Any] = Field(..., description="List of frames containing landmarks: (T, 92, 3), (T, 276), (T, 42, 3), or frame dicts")
+    sequence: List[Any] = Field(..., max_length=MAX_SEQUENCE_FRAMES, description="List of frames containing landmarks: (T, 92, 3), (T, 276), (T, 42, 3), or frame dicts")
     min_char_prob: Optional[float] = Field(default=0.25, ge=0.0, le=1.0)
     target_len: Optional[int] = Field(default=64, ge=16, le=384)
 
 
 class PersonalizationSampleRequest(BaseModel):
-    sequence: List[List[List[float]]] = Field(..., description="Shape (32, 42, 3)")
+    sequence: List[List[List[float]]] = Field(..., max_length=64, description="Shape (32, 42, 3)")
     gloss: str = Field(..., min_length=1, max_length=100)
     user_id: str = Field(default="default", min_length=1, max_length=64)
     model_variant: str = "production_exp13"
@@ -715,13 +740,13 @@ async def predict_sequence_endpoint(request: Union[SequenceRequest, FlatSequence
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Sequence prediction error: {str(e)}")
+        raise _internal_error("Sequence prediction", e)
 
 
 class ContinuousStreamRequest(BaseModel):
     session_id: str = Field(default="default", min_length=1, max_length=64)
-    frames: List[List[List[float]]] = Field(..., description="Batch of incremental (42, 3) landmark frames")
-    timestamps_ms: Optional[List[float]] = None
+    frames: List[List[List[float]]] = Field(..., max_length=MAX_SEQUENCE_FRAMES, description="Batch of incremental (42, 3) landmark frames")
+    timestamps_ms: Optional[List[float]] = Field(default=None, max_length=MAX_SEQUENCE_FRAMES)
     model_variant: str = "production_exp13"
     user_id: str = "default"
     personalization_enabled: bool = False
@@ -837,7 +862,7 @@ async def continuous_stream_endpoint(req: ContinuousStreamRequest):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Continuous stream error: {str(e)}")
+        raise _internal_error("Continuous stream", e)
 
 
 @app.post("/api/continuous/finalize")
@@ -857,7 +882,7 @@ async def continuous_finalize_endpoint(req: ContinuousFinalizeRequest):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Continuous finalize error: {str(e)}")
+        raise _internal_error("Continuous finalize", e)
 
 
 @app.post("/api/continuous/reset")
@@ -901,7 +926,7 @@ async def predict_fingerspelling_endpoint(request: FingerspellingRequest):
         raise
     except Exception as e:
         logger.error(f"Fingerspelling prediction failure: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Fingerspelling prediction error: {str(e)}")
+        raise _internal_error("Fingerspelling prediction", e)
 
 
 @app.get("/api/fingerspelling/status")
@@ -920,9 +945,10 @@ async def fingerspelling_status_endpoint():
             "weights_verified": engine.weights_path.exists(),
         }
     except Exception as e:
+        logger.warning("Fingerspelling engine unavailable: %s", e)
         return {
             "status": "error",
-            "error": str(e),
+            "error": "Fingerspelling engine unavailable",
         }
 
 
@@ -1035,7 +1061,7 @@ async def personalization_reset(user_id: str = Query("default")):
 # -------------------------------------------------------------------
 
 class DiagnosticSequenceRequest(BaseModel):
-    sequence: List[List[List[float]]] = Field(..., description="Shape (T, 42, 3)")
+    sequence: List[List[List[float]]] = Field(..., max_length=MAX_SEQUENCE_FRAMES, description="Shape (T, 42, 3)")
     mode: str = Field(..., description="'sign_now' or 'continuous_live'")
     window_number: int = Field(..., description="Inference window counter")
     hand_stats: Dict[str, Any] = Field(default_factory=dict)
@@ -1101,7 +1127,7 @@ async def diagnostic_predict_endpoint(request: DiagnosticSequenceRequest):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Diagnostic prediction error: {str(e)}")
+        raise _internal_error("Diagnostic prediction", e)
 
 
 def build_prediction_diagnostics(
@@ -1391,47 +1417,55 @@ async def debug_sequence_endpoint(request: Union[SequenceRequest, FlatSequenceRe
         return JSONResponse(content=result)
 
     except Exception as e:
-        import traceback
-        return JSONResponse(content={"error": str(e), "traceback": traceback.format_exc()}, status_code=500)
+        raise _internal_error("Debug sequence analysis", e)
 
 
 @app.post("/api/predict/video")
 async def predict_video_endpoint(
     file: UploadFile = File(...),
-    top_k: int = Form(5),
-    model_variant: str = Form("production_exp13"),
+    top_k: int = Form(5, ge=1, le=20),
+    model_variant: str = Form("production_exp13", max_length=64),
 ):
     """Run inference on uploaded video file."""
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file provided")
 
     suffix = Path(file.filename).suffix.lower()
-    if suffix not in [".mp4", ".mov", ".webm", ".avi", ".m4v"]:
+    if suffix not in ALLOWED_VIDEO_SUFFIXES:
         raise HTTPException(status_code=400, detail="Unsupported video format")
 
     temp_dir = tempfile.mkdtemp()
-    temp_video_path = Path(temp_dir) / f"upload_{file.filename}"
+    # Never build paths from the client-supplied filename.
+    temp_video_path = Path(temp_dir) / f"upload{suffix}"
 
     try:
+        written = 0
         with open(temp_video_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+            while chunk := file.file.read(1024 * 1024):
+                written += len(chunk)
+                if written > MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="Video exceeds the 50 MB limit")
+                buffer.write(chunk)
 
         predictor = get_predictor(model_variant)
         result = predictor.predict_video(temp_video_path, top_k=top_k)
-        result["filename"] = file.filename
+        result["filename"] = Path(file.filename).name
         return JSONResponse(content=result)
 
+    except HTTPException:
+        raise
     except RuntimeError as e:
-        raise HTTPException(status_code=501, detail=str(e))
+        logger.warning("Video inference unavailable: %s", e)
+        raise HTTPException(status_code=501, detail="Video inference is not available on this server")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Video processing error: {str(e)}")
+        raise _internal_error("Video processing", e)
 
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 class NLPSmoothRequest(BaseModel):
-    glosses: List[str] = Field(..., description="List of recognized ASL gloss tokens")
+    glosses: List[str] = Field(..., max_length=64, description="List of recognized ASL gloss tokens")
     hypotheses: Optional[List[List[Dict[str, Any]]]] = Field(
         default=None,
         description="Optional per-slot Top-K candidate distributions from continuous CSLR",
@@ -1443,8 +1477,8 @@ class NLPSmoothRequest(BaseModel):
 
 
 class TTSRequest(BaseModel):
-    text: str = Field(..., description="English sentence to convert to speech")
-    voice: Optional[str] = Field("af_sarah", description="Kokoro voice name")
+    text: str = Field(..., min_length=1, max_length=1000, description="English sentence to convert to speech")
+    voice: Optional[str] = Field("af_sarah", pattern=r"^[a-z]{2}_[a-z]{2,20}$", description="Kokoro voice name")
 
 
 @app.post("/api/nlp/smooth")

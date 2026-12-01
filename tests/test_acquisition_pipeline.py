@@ -2,8 +2,11 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-import pandas as pd
 import numpy as np
+import pytest
+
+pd = pytest.importorskip("pandas")
+pytest.importorskip("cv2", reason="opencv is only needed for the data-acquisition tooling")
 
 from scripts.scale_msasl_acquisition import (
     classify_youtube_error,
