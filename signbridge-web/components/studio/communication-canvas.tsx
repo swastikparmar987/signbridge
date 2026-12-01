@@ -86,6 +86,25 @@ export function CommunicationCanvas({
       : preferences.captionSize === "md"
         ? "text-sm sm:text-base"
         : "text-base sm:text-lg"
+  const [demoGlosses, setDemoGlosses] = React.useState<string[]>([])
+  React.useEffect(() => {
+    if (!preferences.demoMode || demoGlosses.length > 0) return
+    let cancelled = false
+    fetch("/api/vocabulary/demo")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !Array.isArray(data?.glosses)) return
+        const words = Array.from(
+          new Set((data.glosses as string[]).map((g) => g.replace(/\d+$/, "")))
+        )
+        setDemoGlosses(words)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [preferences.demoMode, demoGlosses.length])
+
   const setPref = (patch: Partial<SignBridgePreferences>) => {
     updatePreferences(patch)
     emitFeedback({ type: "ui", kind: "toggle" })
@@ -566,6 +585,53 @@ export function CommunicationCanvas({
                     />
                   </span>
                 </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={preferences.demoMode}
+                  onClick={() => setPref({ demoMode: !preferences.demoMode })}
+                  className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-left text-white/85 hover:bg-white/10"
+                >
+                  <span>
+                    <span className="block">Demo mode</span>
+                    <span className="block text-[10px] text-white/45">
+                      {preferences.demoMode
+                        ? `${demoGlosses.length || "~50"} most reliable signs, stricter filter`
+                        : "Off"}
+                    </span>
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={[
+                      "relative h-5 w-9 shrink-0 rounded-full transition-colors",
+                      preferences.demoMode ? "bg-amber-500" : "bg-white/15",
+                    ].join(" ")}
+                  >
+                    <span
+                      className={[
+                        "absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all",
+                        preferences.demoMode ? "left-[18px]" : "left-0.5",
+                      ].join(" ")}
+                    />
+                  </span>
+                </button>
+                {preferences.demoMode && demoGlosses.length > 0 && (
+                  <div className="rounded-xl border border-white/10 bg-black/20 px-3 py-2">
+                    <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/45">
+                      Signs I know
+                    </div>
+                    <div className="flex max-h-32 flex-wrap gap-1 overflow-y-auto">
+                      {demoGlosses.map((word) => (
+                        <span
+                          key={word}
+                          className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-white/80"
+                        >
+                          {word}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1.5 border-t border-white/10 pt-3">

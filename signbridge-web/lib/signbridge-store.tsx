@@ -3,7 +3,7 @@
 import * as React from "react"
 
 export type RecognitionMode = "Continuous" | "Word" | "Fingerspelling"
-export type StudioWindowId = "custom-learner" | "video" | "dictionary"
+export type StudioWindowId = "custom-learner" | "video" | "dictionary" | "practice"
 
 export const DEFAULT_DISPLAY_NAME = "Learner"
 
@@ -78,6 +78,8 @@ export interface SignBridgePreferences {
   captionSize: "md" | "lg" | "xl"
   /** Live recognition chooses only among ~100 everyday signs (more accurate, clearer sentences). */
   conversationMode: boolean
+  /** Demo mode: only the ~50 most reliable everyday signs, with a stricter live cutoff. */
+  demoMode: boolean
 }
 
 export interface PipelineServiceState {
@@ -133,7 +135,8 @@ const DEFAULT_PREFERENCES: SignBridgePreferences = {
   visualAlerts: true,
   effectsLevel: "full",
   captionSize: "lg",
-  conversationMode: true
+  conversationMode: true,
+  demoMode: false
 }
 
 const DEFAULT_PERSISTED: PersistedState = {

@@ -58,6 +58,12 @@ function normalizeContinuousConfPct(rawConf: unknown): number {
   return cleanConfidencePercentage(val <= 1.0 ? val * 100 : val)
 }
 
+/** Which recognition vocabulary the backend should rank: demo ⊂ conversation ⊂ full. */
+function vocabularyFor(prefs: { demoMode?: boolean; conversationMode?: boolean }): "demo" | "conversation" | "full" {
+  if (prefs.demoMode) return "demo"
+  return prefs.conversationMode === false ? "full" : "conversation"
+}
+
 function formatGlossLabel(gloss: string): string {
   const cleaned = gloss.trim().replace(/\d+$/g, "")
   return cleaned
@@ -446,7 +452,7 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
               Boolean(preferencesRef.current.userId) && personalizationEnabledRef.current,
             translate: true,
             clear_after: true,
-            vocabulary: preferencesRef.current.conversationMode === false ? "full" : "conversation"
+            vocabulary: vocabularyFor(preferencesRef.current)
           })
         })
         if (finRes.ok && isMountedRef.current && modeRef.current === "Continuous") {
@@ -475,7 +481,7 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
           auto_finalize_on_pause: true,
           auto_translate_on_pause: true,
           top_k: 5,
-          vocabulary: preferencesRef.current.conversationMode === false ? "full" : "conversation"
+          vocabulary: vocabularyFor(preferencesRef.current)
         })
       })
       if (!res.ok) return
@@ -628,7 +634,7 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
             model_variant: modelVariantRef.current,
             top_k: 5,
             mode: "word",
-            vocabulary: preferencesRef.current.conversationMode === false ? "full" : "conversation",
+            vocabulary: vocabularyFor(preferencesRef.current),
             user_id: preferencesRef.current.userId || "guest",
             personalization_enabled:
               Boolean(preferencesRef.current.userId) && personalizationEnabledRef.current

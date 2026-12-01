@@ -335,7 +335,7 @@ class SequenceRequest(BaseModel):
     model_variant: str = "production"
     user_id: str = "default"
     personalization_enabled: bool = False
-    vocabulary: Literal["full", "conversation"] = "full"
+    vocabulary: Literal["full", "conversation", "demo"] = "full"
 
 
 class FlatSequenceRequest(BaseModel):
@@ -348,7 +348,7 @@ class FlatSequenceRequest(BaseModel):
     model_variant: str = "production"
     user_id: str = "default"
     personalization_enabled: bool = False
-    vocabulary: Literal["full", "conversation"] = "full"
+    vocabulary: Literal["full", "conversation", "demo"] = "full"
 
 
 class NLPSmoothRequest(BaseModel):
@@ -383,6 +383,13 @@ async def get_all_classes():
         "count": len(predictor.class_names),
         "classes": predictor.class_names,
     }
+
+
+@app.get("/api/vocabulary/demo")
+async def demo_vocabulary_endpoint():
+    names = tuple(predictor.class_names or ())
+    glosses = sorted(_vocab.demo_glosses(names)) if _vocab is not None else []
+    return {"count": len(glosses), "glosses": glosses}
 
 
 @app.get("/api/vocabulary")
@@ -450,10 +457,11 @@ async def predict_sequence_endpoint(request: Union[SequenceRequest, FlatSequence
     try:
         seq_np = np.array(request.sequence, dtype=np.float32)
         top_k = request.top_k or 5
-        if request.vocabulary == "conversation" and _vocab is not None and predictor.class_names:
+        if request.vocabulary in ("conversation", "demo") and _vocab is not None and predictor.class_names:
             names = tuple(predictor.class_names)
             result = predictor.predict(seq_np, top_k=len(names))
-            result = _vocab.restrict_prediction(result, _vocab.conversation_glosses(names), top_k=top_k)
+            allowed = _vocab.demo_glosses(names) if request.vocabulary == "demo" else _vocab.conversation_glosses(names)
+            result = _vocab.restrict_prediction(result, allowed, top_k=top_k, label=request.vocabulary)
             result["prediction"] = result.get("predicted_gloss")
         else:
             result = predictor.predict(seq_np, top_k=top_k)

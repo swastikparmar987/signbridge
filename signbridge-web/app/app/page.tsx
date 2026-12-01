@@ -13,6 +13,7 @@ import {
 import { UnifiedModeMenu } from "@/components/studio/unified-mode-menu"
 import { CustomSignsView } from "@/components/views/custom-signs-view"
 import { DictionaryView } from "@/components/views/dictionary-view"
+import { PracticeView } from "@/components/views/practice-view"
 import { FeedbackDispatcher } from "@/components/feedback/feedback-dispatcher"
 import { VideoAnalysisView } from "@/components/views/video-view"
 import {
@@ -66,13 +67,19 @@ const STUDIO_WINDOW_META: Record<
     subtitle: "Interactive 3D anatomical hand reference for all 2,731 ASL glosses",
     badge: "2,731 Glosses",
   },
+  practice: {
+    title: "ASL Practice",
+    subtitle: "Watch a sign, copy it on camera, and get scored",
+    badge: "Game",
+  },
 }
 
 function isStudioWindow(stage: StudioStage): stage is StudioWindowId {
   return (
     stage === "custom-learner" ||
     stage === "video" ||
-    stage === "dictionary"
+    stage === "dictionary" ||
+    stage === "practice"
   )
 }
 
@@ -81,6 +88,7 @@ const HASH_TO_STAGE: Record<string, StudioStage> = {
   "#custom-learner": "custom-learner",
   "#video": "video",
   "#dictionary": "dictionary",
+  "#practice": "practice",
 }
 
 const STAGE_TO_HASH: Record<StudioStage, string> = {
@@ -89,6 +97,7 @@ const STAGE_TO_HASH: Record<StudioStage, string> = {
   "custom-learner": "#custom-learner",
   video: "#video",
   dictionary: "#dictionary",
+  practice: "#practice",
 }
 
 function stageFromHash(hash: string): StudioStage {
@@ -577,89 +586,39 @@ export default function SignBridgeAppPage() {
         id: "custom-guide",
         target: '[data-tour="custom-guide"]',
         badge: "Overview",
-        title: "How Few-Shot Custom Learning Works",
+        title: "Three Steps",
         description:
-          "SignBridge encodes just 3 short 2.2s clips per sign into personal 512-D Conformer prototypes saved strictly to your profile — ready in seconds with zero cloud GPU wait.",
+          "Pick a sign, record yourself doing it 3 times, then test it. SignBridge learns your version in seconds, saved only to your profile.",
         placement: "bottom",
-        radius: 22,
+        radius: 16,
       },
       {
         id: "custom-gloss-input",
         target: '[data-tour="custom-gloss-input"]',
-        badge: "Step 1 · Name",
+        badge: "Step 1 · Pick",
         title: "Name or Search a Sign",
         description:
-          "Type any brand-new sign label (like COFFEE or MY_NAME) or search all 2,731 ASL glosses. Press Enter or click Use to set your recording target.",
+          "Search all 2,731 ASL words, or type a brand-new name (like COFFEE or MY_NAME) and press Enter.",
         placement: "bottom",
-        radius: 999,
+        radius: 16,
       },
       {
         id: "custom-gloss-pills",
         target: '[data-tour="custom-gloss-pills"]',
         badge: "Quick Select",
-        title: "Starter & Saved Sign Chips",
+        title: "Popular Signs",
         description:
-          "Click any pill to switch targets fast. Custom signs you record automatically appear at the front of this row.",
+          "Click a word to select it, then press Next. Recording starts with a 3-2-1 countdown, and training runs automatically after the third clip.",
         placement: "bottom",
         radius: 16,
       },
       {
-        id: "custom-camera-stage",
-        target: '[data-tour="custom-camera-stage"]',
-        badge: "Step 2 · Preview",
-        title: "Live Hand-Tracked Camera",
-        description:
-          "Watch live MediaPipe hand keypoints over your webcam feed. Wait until the top-left badge shows Hands Detected in green before capturing.",
-        placement: "right",
-        radius: 20,
-      },
-      {
-        id: "custom-record-sample",
-        target: '[data-tour="custom-record-sample"]',
-        badge: "Capture",
-        title: "Record Sample (2.2s)",
-        description:
-          "Captures a 2.2-second clip (32 resampled frames) for your target sign. Motion quality is checked automatically and 3 valid clips unlock prototype readiness.",
-        placement: "top",
-        radius: 999,
-      },
-      {
-        id: "custom-test-sign",
-        target: '[data-tour="custom-test-sign"]',
-        badge: "Verify",
-        title: "Live Test Sign (2.2s)",
-        description:
-          "Sign once without saving to check confidence, top-K matches, and confirm whether your Custom Model or Base Model recognized the gesture.",
-        placement: "top",
-        radius: 999,
-      },
-      {
-        id: "custom-pause-camera",
-        target: '[data-tour="custom-pause-camera"]',
-        badge: "Camera",
-        title: "Pause / Resume Camera",
-        description:
-          "Temporarily turns off the webcam and MediaPipe tracker anytime you need to step away or switch setups.",
-        placement: "top",
-        radius: 999,
-      },
-      {
-        id: "custom-train-model",
-        target: '[data-tour="custom-train-model"]',
-        badge: "Step 3 · Compile",
-        title: "Train Custom Model",
-        description:
-          "Unlocks once you record samples. Click here to compile personal few-shot prototypes across all your saved custom signs and activate them.",
-        placement: "bottom",
-        radius: 999,
-      },
-      {
         id: "custom-prediction-toggle",
         target: '[data-tour="custom-prediction-toggle"]',
-        badge: "Live Routing",
-        title: "Prediction: Active in Live / Standby",
+        badge: "Live",
+        title: "Use My Signs in Live",
         description:
-          "Controls whether your personal prototypes override base vocabulary inside Live Studio (glows orange when Active in Live).",
+          "When on, the signs you taught are recognised inside Live Studio too.",
         placement: "bottom",
         radius: 999,
       },
@@ -667,11 +626,11 @@ export default function SignBridgeAppPage() {
         id: "custom-saved-panel",
         target: '[data-tour="custom-saved-panel"]',
         badge: "Library",
-        title: "Saved Personalized Signs",
+        title: "My Signs",
         description:
-          "Track each sign from 0/3 to Model Ready, click any card to record more clips, remove a sign with its trash icon, sync via Refresh, or Reset All.",
-        placement: "left",
-        radius: 24,
+          "Every sign you teach shows here with its progress (2/3 or Ready). Click one to continue or test it, or × to delete it.",
+        placement: "top",
+        radius: 22,
       },
       {
         id: "custom-tour",
@@ -714,6 +673,7 @@ export default function SignBridgeAppPage() {
           <CustomSignsView
             initialGloss={customGlossSeed}
             onStartTour={startCustomTour}
+            onTrySigningLive={() => openMode("Word")}
           />
         )
       case "video":
@@ -725,6 +685,8 @@ export default function SignBridgeAppPage() {
             onTrySigningLive={() => openMode("Word")}
           />
         )
+      case "practice":
+        return <PracticeView />
     }
   }
 

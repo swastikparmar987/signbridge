@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 from fastapi.testclient import TestClient
 
-from signbridge.inference.vocabulary import conversation_glosses, restrict_prediction
+from signbridge.inference.vocabulary import conversation_glosses, demo_glosses, restrict_prediction
 from signbridge.web.app import app
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -39,6 +39,24 @@ class TestConversationVocabulary(unittest.TestCase):
         res = _result([("BISON", 97.0), ("WATER", 2.0), ("WANT1", 1.0)])
         out = restrict_prediction(res, frozenset({"WATER", "WANT1"}), top_k=5)
         self.assertLess(out["confidence"], 18.0)  # below the continuous decoder's commit threshold
+
+    def test_numbered_variants_are_merged(self) -> None:
+        res = _result([("WATER", 40.0), ("WANT1", 30.0), ("WANT2", 25.0), ("BISON", 5.0)])
+        out = restrict_prediction(res, frozenset({"WATER", "WANT1", "WANT2"}), top_k=5)
+        self.assertEqual([c["gloss"] for c in out["top_k"]], ["WANT1", "WATER"])
+        self.assertEqual(out["predicted_gloss"], "WANT1")
+        self.assertAlmostEqual(out["top_k"][0]["confidence"], 55.0 / 0.95, places=1)
+
+    def test_demo_vocabulary_is_a_small_conversation_subset(self) -> None:
+        names = ("HELLO", "WANT1", "EAT1", "EAT2", "GOOD", "BISON", "FAMILY")
+        demo = demo_glosses(names)
+        self.assertEqual(demo, frozenset({"HELLO", "EAT1", "EAT2", "FAMILY"}))
+        self.assertTrue(demo <= conversation_glosses(names))
+
+    def test_label_is_reported(self) -> None:
+        res = _result([("HELLO", 80.0)])
+        out = restrict_prediction(res, frozenset({"HELLO"}), top_k=5, label="demo")
+        self.assertEqual(out["vocabulary"], "demo")
 
     def test_no_sign_is_preserved(self) -> None:
         res = _result([("BISON", 50.0), ("WATER", 30.0)], no_sign=True)

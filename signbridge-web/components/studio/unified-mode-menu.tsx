@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { ArrowRight, BookOpen, Command, FolderOpen, HelpCircle, Settings, Sparkles } from "lucide-react"
+import { ArrowRight, BookOpen, Gamepad2, Command, FolderOpen, HelpCircle, Settings, Sparkles } from "lucide-react"
 import type { RecognitionMode, StudioWindowId } from "@/lib/signbridge-store"
 import { SignBridgeLogoMark } from "@/components/brand/signbridge-bridge-logo"
 import { emitFeedback } from "@/lib/feedback/bus"
@@ -216,6 +216,16 @@ export function UnifiedModeMenu({
           >
             <Sparkles className="h-3.5 w-3.5 text-amber-300" />
             <span>Custom Learner</span>
+          </button>
+
+          <button
+            type="button"
+            data-tour="menu-practice"
+            onClick={() => onOpenWindow("practice")}
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/6 px-3.5 py-1.5 text-xs font-medium text-[#FAF6F0] transition hover:border-amber-400/40 hover:bg-amber-400/12 hover:text-amber-200 cursor-pointer"
+          >
+            <Gamepad2 className="h-3.5 w-3.5 text-amber-300" />
+            <span>Practice</span>
           </button>
 
           <button

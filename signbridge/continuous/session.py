@@ -100,8 +100,12 @@ class ContinuousCSLRSessionManager:
         timestamps_ms: Optional[List[float]] = None,
         auto_finalize_on_pause: bool = True,
         top_k: int = 5,
+        min_conf: Optional[float] = None,
     ) -> Dict[str, Any]:
         sess = self.get_or_create(session_id)
+        if min_conf is not None:
+            sess.decoder.min_conf = float(min_conf)
+            sess.decoder.boundary_commit_conf = float(min_conf)
         arr = np.asarray(frames, dtype=np.float32)
         if arr.ndim == 2:
             arr = arr[None, :, :]

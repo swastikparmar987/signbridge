@@ -3,21 +3,21 @@
 import * as React from "react"
 import { motion, useReducedMotion } from "framer-motion"
 import {
-  Sparkles,
+  ArrowRight,
   Camera,
   CameraOff,
+  Check,
   CheckCircle2,
-  Trash2,
   RefreshCw,
   Hand,
   Search,
   AlertCircle,
   Loader2,
-  ShieldCheck,
   Play,
   Cpu,
   Plus,
-  HelpCircle
+  HelpCircle,
+  X
 } from "lucide-react"
 import { toast } from "sonner"
 import {
@@ -60,35 +60,16 @@ function resampleTo32Frames(frames: number[][][]): number[][][] {
   return out
 }
 
-const CUSTOM_WORKFLOW_STEPS = [
-  {
-    step: "1",
-    title: "Name or Pick Gloss",
-    detail: "Type a custom label (e.g. COFFEE, MY_NAME) or pick any of the 2,731 ASL signs.",
-  },
-  {
-    step: "2",
-    title: "Record 3+ Clips",
-    detail: "Show hands in view and sign for 2.2s; low-motion or duplicate clips are filtered out.",
-  },
-  {
-    step: "3",
-    title: "Train Prototypes",
-    detail: "Click Train Custom Model to compile personal 512-D embeddings for your profile.",
-  },
-  {
-    step: "4",
-    title: "Test & Sign Live",
-    detail: "Verify here with Live Test Sign (2.2s), then sign seamlessly inside Live Studio.",
-  },
-] as const
+type WizardStep = "pick" | "record" | "test"
 
 export function CustomSignsView({
   initialGloss,
   onStartTour,
+  onTrySigningLive,
 }: {
   initialGloss?: string | null
   onStartTour?: () => void
+  onTrySigningLive?: () => void
 }) {
   const prefersReduced = useReducedMotion()
   const {
@@ -109,12 +90,18 @@ export function CustomSignsView({
     normalizeCustomGloss(initialGloss || "FRIEND") || "FRIEND"
   )
   const [prevInitialGloss, setPrevInitialGloss] = React.useState(initialGloss)
+  const [step, setStep] = React.useState<WizardStep>(initialGloss ? "record" : "pick")
+  const [countdown, setCountdown] = React.useState<number | null>(null)
+  const countdownTimerRef = React.useRef<number | null>(null)
 
   if (initialGloss !== prevInitialGloss) {
     setPrevInitialGloss(initialGloss)
     if (initialGloss) {
       const normalized = normalizeCustomGloss(initialGloss)
-      if (normalized) setSelectedGloss(normalized)
+      if (normalized) {
+        setSelectedGloss(normalized)
+        setStep("record")
+      }
     }
   }
 
@@ -422,6 +409,11 @@ export function CustomSignsView({
       })
       toast.success(msg)
       await setPersonalizationEnabled(true)
+      if (!duplicate && total >= 3) {
+        // Third good clip: train straight away and move on to testing.
+        await handleTrainCustomModel()
+        if (isMountedRef.current) setStep("test")
+      }
     } catch {
       toast.error(
         kind === "test"
@@ -446,10 +438,12 @@ export function CustomSignsView({
     setRecordingState("recording")
     setRecordProgress(0)
 
-    const start = performance.now()
     const durationMs = 2200
+    let start: number | null = null
     const tick = window.setInterval(() => {
-      const pct = Math.min(100, Math.round(((performance.now() - start) / durationMs) * 100))
+      const now = performance.now()
+      if (start === null) start = now
+      const pct = Math.min(100, Math.round(((now - start) / durationMs) * 100))
       setRecordProgress(pct)
       if (pct >= 100) {
         window.clearInterval(tick)
@@ -457,6 +451,36 @@ export function CustomSignsView({
       }
     }, 80)
   }
+
+  const startWithCountdown = (kind: "sample" | "test") => {
+    if (!isCameraOn || recordingState !== "idle" || countdown !== null) return
+    if (kind === "sample" && !normalizeCustomGloss(selectedGloss)) {
+      toast.info("Enter or choose a custom sign name first")
+      return
+    }
+    if (kind === "test") setLiveTestResult(null)
+    setLastFeedback(null)
+    let n = 3
+    setCountdown(n)
+    countdownTimerRef.current = window.setInterval(() => {
+      n -= 1
+      if (n <= 0) {
+        if (countdownTimerRef.current) window.clearInterval(countdownTimerRef.current)
+        countdownTimerRef.current = null
+        setCountdown(null)
+        startTimedCapture(kind)
+      } else {
+        setCountdown(n)
+      }
+    }, 700)
+  }
+
+  React.useEffect(
+    () => () => {
+      if (countdownTimerRef.current) window.clearInterval(countdownTimerRef.current)
+    },
+    []
+  )
 
   const handleTrainCustomModel = async () => {
     if (isTraining || !preferences.userId) return
@@ -554,10 +578,126 @@ export function CustomSignsView({
     return source.filter((g) => g.includes(q)).slice(0, 12)
   }, [glossQuery, vocabList, customSigns])
 
+  const selectedSign = customSigns.find((s) => s.gloss === selectedGloss)
+  const savedCount = selectedSign?.active_samples ?? 0
+  const isSelectedLearned = Boolean(selectedSign && selectedSign.active_samples >= 3 && selectedSign.has_prototype)
+  const busy = recordingState !== "idle" || countdown !== null || isTraining
+  const cameraBlocked = !isCameraOn || Boolean(cameraError)
+  const nextClip = Math.min(3, savedCount + 1)
+
+  const goToSign = (gloss: string) => {
+    setSelectedGloss(gloss)
+    setLiveTestResult(null)
+    setLastFeedback(null)
+    const sign = customSigns.find((s) => s.gloss === gloss)
+    setStep(sign && sign.active_samples >= 3 && sign.has_prototype ? "test" : "record")
+  }
+
+  const steps: Array<{ id: WizardStep; label: string; hint: string; done: boolean }> = [
+    { id: "pick", label: "Pick a sign", hint: selectedGloss || "Choose a word", done: step !== "pick" },
+    {
+      id: "record",
+      label: "Record 3 clips",
+      hint: isSelectedLearned ? "Done" : `${Math.min(savedCount, 3)} of 3 saved`,
+      done: isSelectedLearned
+    },
+    { id: "test", label: "Test it", hint: liveTestResult ? "Tested" : "Try your sign", done: Boolean(liveTestResult?.matchedCustom) }
+  ]
+
+  const cameraStage = (
+    <div
+      data-tour="custom-camera-stage"
+      className="relative aspect-video w-full rounded-[22px] bg-[#120F1B] border border-white/10 overflow-hidden flex items-center justify-center"
+    >
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted
+        className={`w-full h-full object-cover scale-x-[-1] ${cameraBlocked ? "opacity-0" : "opacity-100"}`}
+      />
+      <canvas
+        ref={canvasRef}
+        className={`pointer-events-none absolute inset-0 w-full h-full object-cover scale-x-[-1] ${cameraBlocked ? "opacity-0" : "opacity-100"}`}
+      />
+
+      <div className="absolute top-3 left-3 z-10 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/65 backdrop-blur-md text-white text-xs font-bold border border-white/15">
+        <Hand className={`w-3.5 h-3.5 ${isHandTracked ? "text-[#1FA968]" : "text-white/50"}`} />
+        <span>{isHandTracked ? "Hands detected" : "Show your hands"}</span>
+      </div>
+
+      <button
+        type="button"
+        data-tour="custom-pause-camera"
+        onClick={() => setIsCameraOn((v) => !v)}
+        aria-label={isCameraOn ? "Pause camera" : "Resume camera"}
+        className="absolute top-3 right-3 z-10 p-2 rounded-full bg-black/65 backdrop-blur-md border border-white/15 text-white/85 hover:text-white cursor-pointer"
+      >
+        {isCameraOn ? <CameraOff className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
+      </button>
+
+      {cameraBlocked && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-white">
+          <CameraOff className="w-8 h-8 text-amber-300 mb-2" />
+          <p className="text-sm text-white/80">{cameraError || "Camera paused"}</p>
+        </div>
+      )}
+
+      {countdown !== null && (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/35">
+          <motion.span
+            key={countdown}
+            initial={prefersReduced ? false : { scale: 1.6, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            className="text-7xl sm:text-8xl font-extrabold text-white drop-shadow-lg tabular-nums"
+          >
+            {countdown}
+          </motion.span>
+          <span className="mt-2 text-sm font-bold text-white/85">Get ready…</span>
+        </div>
+      )}
+
+      {recordingState === "recording" && (
+        <div className="absolute bottom-4 inset-x-6 z-20 p-3 rounded-2xl bg-black/80 backdrop-blur-md border border-amber-400 text-white space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-bold">
+            <span className="inline-flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-[#EF4444] animate-pulse" />
+              {captureKind === "test" ? "Sign it now…" : `Sign “${selectedGloss}” now…`}
+            </span>
+            <span className="font-mono tabular-nums">{recordProgress}%</span>
+          </div>
+          <div className="w-full h-1.5 rounded-full bg-white/20 overflow-hidden">
+            <div className="h-full bg-[#E5560B] transition-all duration-75" style={{ width: `${recordProgress}%` }} />
+          </div>
+        </div>
+      )}
+
+      {recordingState === "uploading" && (
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-black/80 text-white text-xs font-bold border border-white/15">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          {captureKind === "test" ? "Checking your sign…" : "Checking clip quality…"}
+        </div>
+      )}
+    </div>
+  )
+
+  const feedbackNote = lastFeedback && (
+    <div
+      className={`p-3 rounded-2xl border text-xs flex items-start gap-2.5 ${
+        lastFeedback.accepted
+          ? "bg-emerald-500/12 border-emerald-400/30 text-emerald-300"
+          : "bg-rose-500/12 border-rose-400/30 text-rose-300"
+      }`}
+    >
+      {lastFeedback.accepted ? <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" /> : <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />}
+      <span className="font-semibold leading-relaxed">{lastFeedback.message}</span>
+    </div>
+  )
+
   return (
-    <div className="w-full flex flex-col gap-5 pb-12">
-      {/* Studio Banner */}
-      <section className="sb-glass-card rounded-[26px] px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="w-full max-w-5xl mx-auto flex flex-col gap-5 pb-12">
+      {/* Header */}
+      <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 px-1">
         <div className="flex items-center gap-3.5">
           <SignBridgeMascot
             variant="wave"
@@ -565,117 +705,100 @@ export function CustomSignsView({
             state={recordingState === "recording" ? "detected" : isHandTracked ? "listening" : "idle"}
           />
           <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#FAF6F0]">
-                Custom Sign Learner
-              </h1>
-              <span className="px-3 py-0.5 rounded-full bg-[#251F35] border border-amber-400/30 text-[11px] font-bold text-amber-300">
-                Few-Shot Conformer Learner
-              </span>
-            </div>
-            <p className="text-xs sm:text-sm font-medium text-[#ACA5BC] mt-0.5">
-              Type any custom sign name or ASL word, record 3+ samples, train your personal model, and test live prediction.
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#FAF6F0]">Teach a sign</h1>
+            <p className="text-sm font-medium text-[#ACA5BC] mt-0.5">
+              Record yourself 3 times and SignBridge learns your version.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 self-start sm:self-auto">
-          <button
-            type="button"
-            data-tour="custom-train-model"
-            disabled={isTraining || customSigns.length === 0}
-            onClick={() => void handleTrainCustomModel()}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold border border-amber-400/40 bg-amber-400/15 text-amber-200 hover:bg-amber-400/25 disabled:opacity-45 transition cursor-pointer"
-          >
-            {isTraining ? <Loader2 className="w-4 h-4 animate-spin" /> : <Cpu className="w-4 h-4" />}
-            <span>{isTraining ? "Training Model..." : "Train Custom Model"}</span>
-          </button>
-
-          <button
-            type="button"
-            data-tour="custom-prediction-toggle"
-            onClick={() => void handleTogglePersonalization(!isRoutingActive)}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold border transition cursor-pointer ${
-              isRoutingActive
-                ? "sb-orange-pill border-transparent text-white"
-                : "bg-[#1D1829] border-white/10 text-[#FAF6F0] hover:bg-[#251F35]"
-            }`}
-          >
-            <ShieldCheck className="w-4 h-4" />
-            <span>
-              Prediction: {isRoutingActive ? "Active in Live" : "Standby"}
-            </span>
-          </button>
-        </div>
-      </section>
-
-      {/* Workflow Explanation Strip */}
-      <section
-        data-tour="custom-guide"
-        className="rounded-[22px] border border-white/10 bg-[#1B1628]/85 px-4 sm:px-5 py-3.5 space-y-3"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-              How Custom Learning Works
-            </span>
-            <span className="text-xs text-[#ACA5BC]">
-              Few-shot Conformer embeds 3 short clips per sign into 512-D personal prototypes — ready in seconds with no cloud wait.
-            </span>
-          </div>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
           {onStartTour && (
             <button
               type="button"
               onClick={onStartTour}
-              className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-400/12 px-3 py-1 text-[11px] font-bold text-amber-200 transition hover:bg-amber-400/22 shrink-0 cursor-pointer"
+              aria-label="Take the tour"
+              className="p-2 rounded-full bg-[#1D1829] border border-white/10 text-[#ACA5BC] hover:text-amber-300 cursor-pointer"
             >
-              <HelpCircle className="w-3.5 h-3.5" />
-              <span>Take Button Tour</span>
+              <HelpCircle className="w-4 h-4" />
             </button>
           )}
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          {CUSTOM_WORKFLOW_STEPS.map((item) => (
-            <div
-              key={item.step}
-              className="rounded-xl border border-white/8 bg-[#151120]/85 px-3 py-2.5 space-y-1"
+          <button
+            type="button"
+            data-tour="custom-prediction-toggle"
+            role="switch"
+            aria-checked={isRoutingActive}
+            onClick={() => void handleTogglePersonalization(!isRoutingActive)}
+            className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full text-xs font-bold border border-white/10 bg-[#1D1829] text-[#FAF6F0] hover:bg-[#251F35] transition cursor-pointer"
+          >
+            <span>Use my signs in Live</span>
+            <span
+              aria-hidden="true"
+              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${isRoutingActive ? "bg-amber-500" : "bg-white/15"}`}
             >
-              <div className="flex items-center gap-2">
-                <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-amber-400/18 text-[11px] font-extrabold text-amber-300 shrink-0">
-                  {item.step}
-                </span>
-                <span className="text-xs font-bold text-[#FAF6F0]">
-                  {item.title}
-                </span>
-              </div>
-              <p className="text-[11px] leading-relaxed text-[#ACA5BC]">
-                {item.detail}
-              </p>
-            </div>
-          ))}
+              <span
+                className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${isRoutingActive ? "left-[18px]" : "left-0.5"}`}
+              />
+            </span>
+          </button>
         </div>
       </section>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left: Target Custom Sign + Webcam Recording & Live Tester (7 cols) */}
-        <section className="lg:col-span-7 sb-surface-card rounded-[26px] p-5 space-y-4">
-          {/* Custom Sign Selection */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-bold uppercase tracking-wider text-[#ACA5BC]">
-                1. Create Custom Sign or Choose ASL Word ({vocabList.length || 2731} supported)
-              </label>
-              <span className="px-2.5 py-0.5 rounded-full bg-[#251F35] text-amber-300 font-mono text-xs font-bold">
-                Target: {selectedGloss}
+      {/* Stepper */}
+      <nav data-tour="custom-guide" aria-label="Steps" className="grid grid-cols-3 gap-2">
+        {steps.map((s, i) => {
+          const active = step === s.id
+          const reachable = s.id === "pick" || Boolean(selectedGloss)
+          return (
+            <button
+              key={s.id}
+              type="button"
+              disabled={!reachable || busy}
+              onClick={() => setStep(s.id)}
+              aria-current={active ? "step" : undefined}
+              className={`flex items-center gap-3 rounded-2xl border px-3 sm:px-4 py-3 text-left transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
+                active
+                  ? "border-amber-400/60 bg-amber-400/10"
+                  : "border-white/10 bg-[#1B1628]/85 hover:border-white/25"
+              }`}
+            >
+              <span
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-extrabold ${
+                  s.done && !active
+                    ? "bg-emerald-500/20 text-emerald-300"
+                    : active
+                      ? "sb-orange-pill text-white"
+                      : "bg-white/8 text-[#ACA5BC]"
+                }`}
+              >
+                {s.done && !active ? <Check className="w-4 h-4" /> : i + 1}
               </span>
+              <span className="min-w-0">
+                <span className={`block text-sm font-bold ${active ? "text-[#FAF6F0]" : "text-[#D6D0E2]"}`}>{s.label}</span>
+                <span className="hidden sm:block truncate text-[11px] text-[#ACA5BC]">{s.hint}</span>
+              </span>
+            </button>
+          )
+        })}
+      </nav>
+
+      {/* Step body */}
+      <section className="sb-surface-card rounded-[26px] p-5 sm:p-6">
+        {step === "pick" && (
+          <div className="space-y-5">
+            <div>
+              <h2 className="text-lg font-extrabold text-[#FAF6F0]">Which sign do you want to teach?</h2>
+              <p className="text-sm text-[#ACA5BC]">
+                Search any of the {vocabList.length || 2731} ASL words, or type your own name for a new sign.
+              </p>
             </div>
 
-            <div data-tour="custom-gloss-input" className="flex items-center gap-2">
+            <div data-tour="custom-gloss-input" className="flex flex-col sm:flex-row gap-2">
               <div className="relative flex-1">
-                <Search className="w-4 h-4 text-[#7E7890] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-5 h-5 text-[#7E7890] absolute left-4 top-1/2 -translate-y-1/2" />
                 <input
                   value={glossQuery}
+                  autoFocus
                   onChange={(e) => setGlossQuery(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && customQueryNormalized) {
@@ -683,8 +806,8 @@ export function CustomSignsView({
                       setGlossQuery("")
                     }
                   }}
-                  placeholder="Type a new custom sign name (e.g. COFFEE, MY_NAME) or search ASL..."
-                  className="w-full rounded-full bg-[#161221] border border-white/10 pl-10 pr-4 py-2 text-xs font-semibold text-[#FAF6F0] placeholder:text-[#7E7890] focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  placeholder="e.g. HELLO, COFFEE, MY_NAME"
+                  className="w-full rounded-2xl bg-[#161221] border border-white/10 pl-12 pr-4 py-3.5 text-base font-semibold text-[#FAF6F0] placeholder:text-[#7E7890] focus:outline-none focus:ring-2 focus:ring-amber-400"
                 />
               </div>
               {customQueryNormalized && customQueryNormalized !== selectedGloss && (
@@ -694,314 +817,319 @@ export function CustomSignsView({
                     setSelectedGloss(customQueryNormalized)
                     setGlossQuery("")
                   }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-amber-400/15 border border-amber-400/35 text-xs font-bold text-amber-200 hover:bg-amber-400/25 shrink-0 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-3 rounded-2xl bg-amber-400/15 border border-amber-400/35 text-sm font-bold text-amber-200 hover:bg-amber-400/25 shrink-0 cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-4 h-4" />
                   <span>Use &ldquo;{customQueryNormalized}&rdquo;</span>
                 </button>
               )}
             </div>
 
-            <div data-tour="custom-gloss-pills" className="flex flex-wrap gap-1.5">
-              {filteredGlosses.map((g) => (
-                <button
-                  key={g}
-                  type="button"
-                  onClick={() => setSelectedGloss(g)}
-                  className={`px-3 py-1 rounded-full text-xs font-bold border transition cursor-pointer ${
-                    selectedGloss === g
-                      ? "sb-orange-pill border-transparent text-white"
-                      : "bg-[#1D1829] border-white/10 text-[#FAF6F0] hover:bg-[#251F35]"
-                  }`}
-                >
-                  {g}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Camera Stage */}
-          <div
-            data-tour="custom-camera-stage"
-            className="relative aspect-video rounded-[20px] bg-[#120F1B] border border-white/10 overflow-hidden flex items-center justify-center"
-          >
-            <video
-              ref={videoRef}
-              autoPlay
-              playsInline
-              muted
-              className={`w-full h-full object-cover scale-x-[-1] ${
-                isCameraOn && !cameraError ? "opacity-100" : "opacity-0"
-              }`}
-            />
-            <canvas
-              ref={canvasRef}
-              className={`pointer-events-none absolute inset-0 w-full h-full object-cover scale-x-[-1] ${
-                isCameraOn && !cameraError ? "opacity-100" : "opacity-0"
-              }`}
-            />
-
-            <div className="absolute top-3 left-3 z-10 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/65 backdrop-blur-md text-white text-xs font-bold border border-white/15">
-              <Hand className={`w-3.5 h-3.5 ${isHandTracked ? "text-[#1FA968]" : "text-white/50"}`} />
-              <span>{isHandTracked ? "Hands Detected" : "Show Hands"}</span>
-            </div>
-
-            {(!isCameraOn || cameraError) && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-white">
-                <CameraOff className="w-8 h-8 text-amber-300 mb-2" />
-                <p className="text-xs text-white/80">
-                  {cameraError || "Camera paused"}
-                </p>
+            <div data-tour="custom-gloss-pills" className="space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#7E7890]">
+                {glossQuery.trim() ? "Matches" : "Popular"}
               </div>
-            )}
-
-            {recordingState === "recording" && (
-              <div className="absolute bottom-4 inset-x-6 z-20 p-3 rounded-2xl bg-black/80 backdrop-blur-md border border-amber-400 text-white space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-bold">
-                  <span>
-                    {captureKind === "test"
-                      ? "Capturing live test sign (2.2s)..."
-                      : `Recording “${selectedGloss}” sample (2.2s)...`}
-                  </span>
-                  <span className="font-mono tabular-nums">{recordProgress}%</span>
-                </div>
-                <div className="w-full h-1.5 rounded-full bg-white/20 overflow-hidden">
-                  <div
-                    className="h-full bg-[#E5560B] transition-all duration-75"
-                    style={{ width: `${recordProgress}%` }}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <button
-              type="button"
-              data-tour="custom-pause-camera"
-              onClick={() => setIsCameraOn((v) => !v)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#161221] border border-white/10 text-xs font-bold text-[#FAF6F0] hover:bg-[#251F35] cursor-pointer"
-            >
-              {isCameraOn ? <CameraOff className="w-3.5 h-3.5" /> : <Camera className="w-3.5 h-3.5" />}
-              <span>{isCameraOn ? "Pause Camera" : "Resume Camera"}</span>
-            </button>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                data-tour="custom-test-sign"
-                disabled={!isCameraOn || Boolean(cameraError) || recordingState !== "idle"}
-                onClick={() => startTimedCapture("test")}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#241E34] border border-white/15 text-xs font-bold text-[#FAF6F0] hover:bg-[#2E2642] disabled:opacity-45 transition cursor-pointer"
-              >
-                <Play className="w-3.5 h-3.5 text-emerald-400" />
-                <span>
-                  {recordingState === "recording" && captureKind === "test"
-                    ? "Testing..."
-                    : "Live Test Sign (2.2s)"}
-                </span>
-              </button>
-
-              <motion.button
-                type="button"
-                data-tour="custom-record-sample"
-                whileTap={prefersReduced ? undefined : { scale: 0.97 }}
-                disabled={!isCameraOn || Boolean(cameraError) || recordingState !== "idle"}
-                onClick={() => startTimedCapture("sample")}
-                className="sb-orange-pill inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-bold text-white disabled:opacity-45 cursor-pointer"
-              >
-                {recordingState === "uploading" ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Sparkles className="w-4 h-4" />
-                )}
-                <span>
-                  {recordingState === "recording" && captureKind === "sample"
-                    ? "Capturing..."
-                    : recordingState === "uploading"
-                      ? captureKind === "test"
-                        ? "Predicting Sign..."
-                        : "Evaluating Sample..."
-                      : `Record "${selectedGloss}" Sample`}
-                </span>
-              </motion.button>
-            </div>
-          </div>
-
-          {liveTestResult && (
-            <div className="p-3.5 rounded-2xl bg-[#161221] border border-amber-400/30 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-sm font-extrabold text-white">
-                    {liveTestResult.gloss}
-                  </span>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      liveTestResult.matchedCustom
-                        ? "bg-emerald-500/15 text-emerald-300 border border-emerald-400/30"
-                        : "bg-white/10 text-[#C8C2D6]"
+              <div className="flex flex-wrap gap-2">
+                {filteredGlosses.map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setSelectedGloss(g)}
+                    className={`px-4 py-2 rounded-full text-sm font-bold border transition cursor-pointer ${
+                      selectedGloss === g
+                        ? "sb-orange-pill border-transparent text-white"
+                        : "bg-[#1D1829] border-white/10 text-[#FAF6F0] hover:bg-[#251F35]"
                     }`}
                   >
-                    {liveTestResult.matchedCustom ? "Custom Model Match" : "Base Model"}
-                  </span>
-                </div>
-                <span className="font-mono text-xs font-bold text-amber-300">
-                  {Math.round(liveTestResult.confidence)}%
-                  {typeof liveTestResult.similarity === "number"
-                    ? ` · sim ${liveTestResult.similarity.toFixed(2)}`
-                    : ""}
-                </span>
+                    {g}
+                  </button>
+                ))}
+                {filteredGlosses.length === 0 && (
+                  <span className="text-sm text-[#ACA5BC]">No ASL match. Press Enter to create it as a new sign.</span>
+                )}
               </div>
-              {liveTestResult.topK.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {liveTestResult.topK.map((cand) => (
-                    <span
-                      key={cand.gloss}
-                      className="rounded-full bg-[#221C31] px-2.5 py-0.5 text-[11px] font-medium text-[#C8C2D6]"
-                    >
-                      {cand.gloss} · {Math.round(cand.confidence)}%
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {lastFeedback && (
-            <div
-              className={`p-3.5 rounded-2xl border text-xs flex items-start gap-2.5 ${
-                lastFeedback.accepted
-                  ? "bg-emerald-500/12 border-emerald-400/30 text-emerald-300"
-                  : "bg-rose-500/12 border-rose-400/30 text-rose-300"
-              }`}
-            >
-              {lastFeedback.accepted ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-              ) : (
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              )}
-              <span className="font-semibold leading-relaxed">{lastFeedback.message}</span>
-            </div>
-          )}
-        </section>
-
-        {/* Right: Saved Personalized Signs & Prototypes (5 cols) */}
-        <section
-          data-tour="custom-saved-panel"
-          className="lg:col-span-5 sb-surface-card rounded-[26px] p-5 flex flex-col justify-between gap-4"
-        >
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-extrabold text-[#FAF6F0]">
-                  Saved Personalized Signs
-                </h2>
-                <p className="text-[11px] text-[#ACA5BC]">
-                  Prototype routing activates once a gloss reaches 3 valid samples
-                </p>
-              </div>
-              <button
-                type="button"
-                data-tour="custom-refresh"
-                onClick={() => void refreshPersonalization()}
-                aria-label="Refresh personalized signs"
-                className="p-2 rounded-full bg-[#161221] border border-white/10 text-[#ACA5BC] hover:text-amber-400 cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-              </button>
             </div>
 
-            {customSigns.length === 0 ? (
-              <div className="p-6 rounded-2xl bg-[#161221] border border-dashed border-white/12 text-center space-y-2">
-                <Sparkles className="w-6 h-6 text-amber-400 mx-auto" />
-                <div className="text-xs font-bold text-[#FAF6F0]">
-                  No custom signs recorded yet
-                </div>
-                <p className="text-[11px] text-[#ACA5BC] leading-relaxed">
-                  Pick a gloss on the left and record 3 short signing samples to personalize recognition.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
-                {customSigns.map((sign) => {
-                  const pct = Math.min(100, Math.round((sign.active_samples / 3) * 100))
-                  const isLearned = sign.active_samples >= 3 && sign.has_prototype
-                  return (
-                    <div
-                      key={sign.gloss}
-                      onClick={() => setSelectedGloss(sign.gloss)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") setSelectedGloss(sign.gloss)
-                      }}
-                      className={`p-3.5 rounded-2xl bg-[#161221] border space-y-2 transition cursor-pointer ${
-                        selectedGloss === sign.gloss
-                          ? "border-amber-400/55"
-                          : "border-white/10 hover:border-white/25"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-sm font-extrabold text-[#FAF6F0]">
-                            {sign.gloss}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              isLearned
-                                ? "bg-emerald-500/12 text-emerald-300"
-                                : "bg-[#251F35] text-amber-300"
-                            }`}
-                          >
-                            {isLearned ? "Model Ready" : `${sign.active_samples}/3 Samples`}
-                          </span>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            void handleForgetSign(sign.gloss)
-                          }}
-                          aria-label={`Delete custom sign ${sign.gloss}`}
-                          className="p-1.5 rounded-full hover:bg-[#1D1829] text-[#7E7890] hover:text-[#EF4444] transition cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all ${
-                            isLearned ? "bg-[#1FA968]" : "bg-[#E5560B]"
-                          }`}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-
-          {customSigns.length > 0 && (
-            <div className="pt-3 border-t border-white/10 flex items-center justify-between">
-              <span className="text-[11px] font-medium text-[#ACA5BC]">
-                Stored under profile: <strong className="font-mono">{preferences.userId}</strong>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-white/10">
+              <span className="text-sm text-[#ACA5BC]">
+                Selected: <strong className="font-mono text-amber-300">{selectedGloss || "—"}</strong>
               </span>
               <button
                 type="button"
-                onClick={() => void handleResetAll()}
-                className="text-xs font-bold text-[#EF4444] hover:underline cursor-pointer"
+                disabled={!selectedGloss}
+                onClick={() => goToSign(selectedGloss)}
+                className="sb-orange-pill inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full text-sm font-bold text-white disabled:opacity-45 cursor-pointer"
               >
-                Reset All
+                <span>{isSelectedLearned ? "Next: test it" : "Next: record clips"}</span>
+                <ArrowRight className="w-4 h-4" />
               </button>
             </div>
-          )}
-        </section>
-      </div>
+          </div>
+        )}
+
+        {step === "record" && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-extrabold text-[#FAF6F0]">
+                  Teaching <span className="font-mono text-amber-300">{selectedGloss}</span>
+                </h2>
+                <p className="text-sm text-[#ACA5BC]">
+                  Keep your hands in frame and sign it once, the way you normally would. Each clip is 2.2 seconds.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setStep("pick")}
+                className="text-xs font-bold text-[#ACA5BC] hover:text-amber-300 disabled:opacity-45 cursor-pointer"
+              >
+                Change sign
+              </button>
+            </div>
+
+            {cameraStage}
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-1.5" aria-label={`${Math.min(savedCount, 3)} of 3 clips saved`}>
+                  {[0, 1, 2].map((i) => (
+                    <span
+                      key={i}
+                      className={`h-3.5 w-3.5 rounded-full border-2 transition ${
+                        i < savedCount ? "bg-[#1FA968] border-[#1FA968]" : "border-white/25 bg-transparent"
+                      }`}
+                    />
+                  ))}
+                </div>
+                <span className="text-sm font-bold text-[#FAF6F0]">
+                  {isTraining
+                    ? "Training your model…"
+                    : savedCount >= 3
+                      ? "All 3 clips saved"
+                      : `Clip ${nextClip} of 3`}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {savedCount >= 3 && !isTraining && (
+                  <button
+                    type="button"
+                    data-tour="custom-train-model"
+                    disabled={busy}
+                    onClick={() => void handleTrainCustomModel().then(() => setStep("test"))}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#241E34] border border-white/15 text-sm font-bold text-[#FAF6F0] hover:bg-[#2E2642] disabled:opacity-45 cursor-pointer"
+                  >
+                    <Cpu className="w-4 h-4" />
+                    <span>Retrain</span>
+                  </button>
+                )}
+                <motion.button
+                  type="button"
+                  data-tour="custom-record-sample"
+                  whileTap={prefersReduced ? undefined : { scale: 0.97 }}
+                  disabled={cameraBlocked || busy}
+                  onClick={() => startWithCountdown("sample")}
+                  className="sb-orange-pill inline-flex items-center gap-2 px-6 py-3 rounded-full text-sm font-bold text-white disabled:opacity-45 cursor-pointer"
+                >
+                  {isTraining || recordingState === "uploading" ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <span className="h-2.5 w-2.5 rounded-full bg-white" />
+                  )}
+                  <span>{savedCount >= 3 ? "Record an extra clip" : `Record clip ${nextClip}`}</span>
+                </motion.button>
+              </div>
+            </div>
+
+            {feedbackNote}
+          </div>
+        )}
+
+        {step === "test" && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-extrabold text-[#FAF6F0]">
+                  Test <span className="font-mono text-amber-300">{selectedGloss}</span>
+                </h2>
+                <p className="text-sm text-[#ACA5BC]">Sign it once more and see whether SignBridge recognises it.</p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setStep("record")}
+                className="text-xs font-bold text-[#ACA5BC] hover:text-amber-300 disabled:opacity-45 cursor-pointer"
+              >
+                Record more clips
+              </button>
+            </div>
+
+            {cameraStage}
+
+            <div className="flex justify-center">
+              <motion.button
+                type="button"
+                data-tour="custom-test-sign"
+                whileTap={prefersReduced ? undefined : { scale: 0.97 }}
+                disabled={cameraBlocked || busy}
+                onClick={() => startWithCountdown("test")}
+                className="sb-orange-pill inline-flex items-center gap-2 px-7 py-3 rounded-full text-sm font-bold text-white disabled:opacity-45 cursor-pointer"
+              >
+                {recordingState === "uploading" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+                <span>{liveTestResult ? "Test again" : "Test my sign"}</span>
+              </motion.button>
+            </div>
+
+            {liveTestResult && (
+              <div
+                className={`p-4 rounded-2xl border space-y-3 ${
+                  liveTestResult.gloss === selectedGloss
+                    ? "bg-emerald-500/10 border-emerald-400/35"
+                    : "bg-[#161221] border-amber-400/30"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    {liveTestResult.gloss === selectedGloss ? (
+                      <CheckCircle2 className="w-6 h-6 text-emerald-400" />
+                    ) : (
+                      <AlertCircle className="w-6 h-6 text-amber-300" />
+                    )}
+                    <div>
+                      <div className="font-mono text-lg font-extrabold text-white">{liveTestResult.gloss}</div>
+                      <div className="text-xs text-[#ACA5BC]">
+                        {liveTestResult.gloss === selectedGloss
+                          ? "Got it! That matches the sign you taught."
+                          : `Expected ${selectedGloss}. Try again, or record another clip.`}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {liveTestResult.matchedCustom && (
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+                        Your model ✓
+                      </span>
+                    )}
+                    <span className="font-mono text-sm font-bold text-amber-300">{Math.round(liveTestResult.confidence)}%</span>
+                  </div>
+                </div>
+                {liveTestResult.topK.length > 1 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    <span className="text-[11px] text-[#7E7890] mr-1">Also considered:</span>
+                    {liveTestResult.topK.slice(1).map((cand) => (
+                      <span key={cand.gloss} className="rounded-full bg-[#221C31] px-2.5 py-0.5 text-[11px] font-medium text-[#C8C2D6]">
+                        {cand.gloss} · {Math.round(cand.confidence)}%
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {feedbackNote}
+
+            <div className="flex flex-col sm:flex-row justify-between gap-2 pt-4 border-t border-white/10">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setLiveTestResult(null)
+                  setLastFeedback(null)
+                  setStep("pick")
+                }}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-[#1D1829] border border-white/10 text-sm font-bold text-[#FAF6F0] hover:bg-[#251F35] disabled:opacity-45 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Teach another sign</span>
+              </button>
+              {onTrySigningLive && (
+                <button
+                  type="button"
+                  onClick={onTrySigningLive}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-amber-400/15 border border-amber-400/35 text-sm font-bold text-amber-200 hover:bg-amber-400/25 cursor-pointer"
+                >
+                  <span>Use it in Live Studio</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* My signs */}
+      <section data-tour="custom-saved-panel" className="rounded-[22px] border border-white/10 bg-[#1B1628]/85 px-4 sm:px-5 py-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-extrabold text-[#FAF6F0]">My signs</h2>
+            <span className="text-[11px] text-[#7E7890]">{customSigns.length} saved</span>
+          </div>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              data-tour="custom-refresh"
+              onClick={() => void refreshPersonalization()}
+              aria-label="Refresh my signs"
+              className="p-1.5 rounded-full text-[#ACA5BC] hover:text-amber-400 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+            </button>
+            {customSigns.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleResetAll()}
+                className="text-xs font-bold text-[#EF4444]/85 hover:text-[#EF4444] hover:underline cursor-pointer"
+              >
+                Reset all
+              </button>
+            )}
+          </div>
+        </div>
+
+        {customSigns.length === 0 ? (
+          <p className="text-xs text-[#ACA5BC]">Signs you teach will show up here.</p>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {customSigns.map((sign) => {
+              const learned = sign.active_samples >= 3 && sign.has_prototype
+              const selected = selectedGloss === sign.gloss
+              return (
+                <div
+                  key={sign.gloss}
+                  className={`group inline-flex items-center gap-2 rounded-full border pl-3.5 pr-1.5 py-1 transition ${
+                    selected ? "border-amber-400/60 bg-amber-400/10" : "border-white/10 bg-[#161221] hover:border-white/25"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => goToSign(sign.gloss)}
+                    className="inline-flex items-center gap-2 text-left cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <span className="font-mono text-xs font-extrabold text-[#FAF6F0]">{sign.gloss}</span>
+                    {learned ? (
+                      <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-emerald-300">
+                        <Check className="w-3 h-3" /> Ready
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-bold text-amber-300">{sign.active_samples}/3</span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleForgetSign(sign.gloss)}
+                    aria-label={`Delete custom sign ${sign.gloss}`}
+                    className="p-1 rounded-full text-[#7E7890] opacity-60 group-hover:opacity-100 hover:text-[#EF4444] hover:bg-white/5 transition cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </section>
     </div>
   )
 }

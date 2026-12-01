@@ -67,3 +67,12 @@ logs/
 __pycache__/
 *.pyc
 .DS_Store
+
+# Duplicate project copies & archives (not needed in image)
+SignBridge-1/
+SignBridge-2/
+SignBridge-3/
+Signbridge.zip
+docs/
+trained_models/full_2731/exp16_diag5/
+trained_models/tts/test_speech.wav

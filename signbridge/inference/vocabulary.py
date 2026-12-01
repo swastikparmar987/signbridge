@@ -32,43 +32,84 @@ CONVERSATION_WORDS: Tuple[str, ...] = (
     "GOOD", "BAD", "HAPPY", "SAD", "TIRED", "HUNGRY", "SICK", "FINE", "BEAUTIFUL", "HOT", "COLD",
 )
 
+# Demo vocabulary: everyday signs that scored >=91% top-1 (most 100%) on the ASL Citizen
+# test set in conversation mode. Fewer, highly separable choices make live demos reliable.
+DEMO_WORDS: Tuple[str, ...] = (
+    "HELLO", "BYE", "YES", "NO", "SORRY", "NAME",
+    "ME", "MY", "YOU", "YOUR", "WE", "FAMILY", "FRIEND", "TEACHER", "STUDENT",
+    "WHERE", "WHY", "WHICH",
+    "HAVE", "LEARN", "SIGN", "SEE", "UNDERSTAND", "THINK", "NEED", "LIKE", "LOVE", "WORK",
+    "EAT", "DRINK", "SLEEP", "FINISH", "MORE",
+    "WATER", "HOME", "PHONE", "BOOK", "CAR", "CLASS",
+    "NOW", "LATER", "YESTERDAY", "MORNING",
+    "HAPPY", "SAD", "TIRED", "SICK", "COLD", "HEARING",
+)
+
 # Renormalise over at least this much probability mass, so a sign that is not in the
 # conversation list stays low-confidence (and is filtered) instead of being forced
 # into a confident wrong word.
 MIN_RENORM_MASS = 0.35
 
 
+def _expand_words(words: Tuple[str, ...], class_names: Tuple[str, ...]) -> FrozenSet[str]:
+    patterns = [re.compile(re.escape(w) + r"\d*") for w in words]
+    return frozenset(g for g in class_names if any(p.fullmatch(g) for p in patterns))
+
+
 @lru_cache(maxsize=8)
 def conversation_glosses(class_names: Tuple[str, ...]) -> FrozenSet[str]:
-    allowed = set()
-    patterns = [re.compile(re.escape(w) + r"\d*") for w in CONVERSATION_WORDS]
-    for g in class_names:
-        if any(p.fullmatch(g) for p in patterns):
-            allowed.add(g)
-    return frozenset(allowed)
+    return _expand_words(CONVERSATION_WORDS, class_names)
 
 
-def _pct(c: Any) -> float:
-    v = float(c or 0.0)
-    return v * 100.0 if v <= 1.0 else v
+@lru_cache(maxsize=8)
+def demo_glosses(class_names: Tuple[str, ...]) -> FrozenSet[str]:
+    return _expand_words(DEMO_WORDS, class_names)
 
 
-def restrict_prediction(result: Dict[str, Any], allowed: FrozenSet[str], top_k: int = 5) -> Dict[str, Any]:
+def base_word(gloss: str) -> str:
+    """WANT1 / WANT2 -> WANT. Numbered variants are the same English word."""
+    return re.sub(r"\d+$", "", gloss) or gloss
+
+
+def restrict_prediction(
+    result: Dict[str, Any],
+    allowed: FrozenSet[str],
+    top_k: int = 5,
+    label: str = "conversation",
+) -> Dict[str, Any]:
     """Keep only allowed glosses in a prediction result and renormalise their confidences.
+
+    Numbered variants of one word (WANT1, WANT2) are merged: their probabilities are
+    summed under the highest-ranked variant, so they stop splitting each other's vote.
 
     Expects ``result["top_k"]`` to hold the full (or a long) ranked candidate list with
     confidences in percent. NO_SIGN decisions made by the predictor are preserved.
     """
     cands: List[Dict[str, Any]] = list(result.get("top_k") or [])
-    kept = [dict(c) for c in cands if str(c.get("gloss", "")) in allowed]
-    mass = sum(_pct(c.get("confidence")) for c in kept) / 100.0
+    # Decide fraction-vs-percent once for the whole list, not per value (a 1.0% candidate
+    # must not be mistaken for a 1.0 = 100% fraction).
+    scale = 100.0 if cands and max(float(c.get("confidence") or 0.0) for c in cands) <= 1.0 else 1.0
+    merged: Dict[str, Dict[str, Any]] = {}
+    for c in cands:
+        gloss = str(c.get("gloss", ""))
+        if gloss not in allowed:
+            continue
+        key = base_word(gloss)
+        if key in merged:
+            merged[key]["confidence"] += float(c.get("confidence") or 0.0) * scale
+        else:
+            entry = dict(c)
+            entry["confidence"] = float(c.get("confidence") or 0.0) * scale
+            merged[key] = entry
+    kept = sorted(merged.values(), key=lambda c: -float(c["confidence"]))
+    mass = sum(float(c["confidence"]) for c in kept) / 100.0
     denom = max(mass, MIN_RENORM_MASS)
     for c in kept:
-        c["confidence"] = round(_pct(c.get("confidence")) / denom, 2)
+        c["confidence"] = round(float(c["confidence"]) / denom, 2)
     kept = kept[: max(1, top_k)]
 
     result["top_k"] = kept
-    result["vocabulary"] = "conversation"
+    result["vocabulary"] = label
     result["vocabulary_mass"] = round(mass, 4)
     if not kept:
         return result

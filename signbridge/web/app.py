@@ -31,7 +31,7 @@ except ImportError:
     _TORCH_AVAILABLE = False
 
 from signbridge.inference.onnx_predictor import KinematicEnsembleONNXPredictor
-from signbridge.inference.vocabulary import class_names_of, conversation_glosses, restrict_prediction
+from signbridge.inference.vocabulary import class_names_of, conversation_glosses, demo_glosses, restrict_prediction
 from signbridge.continuous.session import ContinuousCSLRSessionManager
 from signbridge.personalization.manager import PersonalizationManager
 from signbridge.personalization.router import PersonalizationRouter
@@ -251,7 +251,7 @@ class SequenceRequest(BaseModel):
     model_variant: str = "production_exp7"
     user_id: str = "default"
     personalization_enabled: bool = False
-    vocabulary: Literal["full", "conversation"] = "full"
+    vocabulary: Literal["full", "conversation", "demo"] = "full"
 
 
 class FlatSequenceRequest(BaseModel):
@@ -264,7 +264,7 @@ class FlatSequenceRequest(BaseModel):
     model_variant: str = "production_exp7"
     user_id: str = "default"
     personalization_enabled: bool = False
-    vocabulary: Literal["full", "conversation"] = "full"
+    vocabulary: Literal["full", "conversation", "demo"] = "full"
 
 
 class FingerspellingRequest(BaseModel):
@@ -518,6 +518,14 @@ async def conversation_vocabulary_endpoint():
     return JSONResponse(content={"count": len(glosses), "glosses": glosses})
 
 
+@app.get("/api/vocabulary/demo")
+async def demo_vocabulary_endpoint():
+    """Most reliable everyday signs used by Demo mode (live recognition restricted to these)."""
+    predictor = get_predictor()
+    glosses = sorted(demo_glosses(class_names_of(predictor)))
+    return JSONResponse(content={"count": len(glosses), "glosses": glosses})
+
+
 @app.get("/api/vocabulary")
 async def get_vocabulary(
     q: Optional[str] = Query(None, description="Search query string"),
@@ -720,7 +728,7 @@ class ContinuousStreamRequest(BaseModel):
     auto_finalize_on_pause: bool = True
     auto_translate_on_pause: bool = True
     top_k: int = Field(default=5, ge=1, le=20)
-    vocabulary: Literal["full", "conversation"] = "full"
+    vocabulary: Literal["full", "conversation", "demo"] = "full"
 
 
 class ContinuousFinalizeRequest(BaseModel):
@@ -730,7 +738,7 @@ class ContinuousFinalizeRequest(BaseModel):
     personalization_enabled: bool = True
     translate: bool = True
     clear_after: bool = True
-    vocabulary: Literal["full", "conversation"] = "full"
+    vocabulary: Literal["full", "conversation", "demo"] = "full"
 
 
 class ContinuousResetRequest(BaseModel):
@@ -772,12 +780,18 @@ def _translate_gloss_sequence(
 
 
 def _predict_with_vocabulary(predictor: Any, sequence: np.ndarray, top_k: int, vocabulary: str = "full") -> Dict[str, Any]:
-    """Run the predictor; in conversation mode, rank only the everyday-sign vocabulary."""
+    """Run the predictor; in conversation/demo mode, rank only that restricted vocabulary."""
     names = class_names_of(predictor)
-    if vocabulary != "conversation" or not names:
+    if vocabulary not in ("conversation", "demo") or not names:
         return predictor.predict_sequence(sequence, is_normalized=False, top_k=top_k)
     res = predictor.predict_sequence(sequence, is_normalized=False, top_k=len(names))
-    return restrict_prediction(res, conversation_glosses(names), top_k=top_k)
+    allowed = demo_glosses(names) if vocabulary == "demo" else conversation_glosses(names)
+    return restrict_prediction(res, allowed, top_k=top_k, label=vocabulary)
+
+
+# Live decoder commit threshold (fraction) per vocabulary: smaller vocabularies can afford a
+# stricter bar, which stops idle/transition motion from being committed as words.
+CONTINUOUS_MIN_CONF = {"full": 0.18, "conversation": 0.35, "demo": 0.55}
 
 
 def _make_continuous_predict_fn(predictor: Any, user_id: str, personalization_enabled: bool, vocabulary: str = "full"):
@@ -811,6 +825,7 @@ async def continuous_stream_endpoint(req: ContinuousStreamRequest):
             timestamps_ms=req.timestamps_ms,
             auto_finalize_on_pause=req.auto_finalize_on_pause,
             top_k=req.top_k,
+            min_conf=CONTINUOUS_MIN_CONF.get(req.vocabulary, 0.18),
         )
         if state.get("finalized_utterance") and req.auto_translate_on_pause:
             fin = state["finalized_utterance"]
