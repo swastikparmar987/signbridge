@@ -29,6 +29,7 @@ import {
 } from "@/lib/mediapipe-hands"
 import { useSignBridgeStore } from "@/lib/signbridge-store"
 import { resampleTo32Frames } from "@/lib/frame-sampling"
+import { ensureVideoStream } from "@/lib/video-stream"
 import { SignBridgeMascot } from "@/components/brand/signbridge-mascot"
 
 const QUICK_GLOSSES = [
@@ -237,6 +238,7 @@ export function CustomSignsView({
 
         const loop = async () => {
           if (!isMountedRef.current || !isCameraOn) return
+          ensureVideoStream(videoRef.current, streamRef.current)
           const now = performance.now()
           if (
             now - lastFrameTimeRef.current >= 34 &&

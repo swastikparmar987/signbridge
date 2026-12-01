@@ -9,6 +9,7 @@ import {
   setMediaPipeHandsListener
 } from "@/lib/mediapipe-hands"
 import { resampleTo32Frames } from "@/lib/frame-sampling"
+import { ensureVideoStream } from "@/lib/video-stream"
 
 export { resampleTo32Frames }
 
@@ -109,6 +110,7 @@ export function useHandCapture() {
           if (!alive) return
           const now = performance.now()
           const v = videoRef.current
+          ensureVideoStream(v, stream)
           if (!busy && v && v.readyState >= 2 && now - lastSent >= 34) {
             busy = true
             lastSent = now

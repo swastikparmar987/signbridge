@@ -3,6 +3,7 @@
 import * as React from "react"
 import { Search, X, Camera, CameraOff, ArrowRight, Sparkles, Film } from "lucide-react"
 import { Dictionary3DStage } from "@/components/studio/dictionary-3d-stage"
+import { ensureVideoStream } from "@/lib/video-stream"
 import {
   clearMediaPipeHandsListener,
   getSharedMediaPipeHands,
@@ -313,6 +314,7 @@ export function DictionaryView({ initialGloss, onTrySigningLive }: DictionaryVie
         const pump = async () => {
           if (!streamRef.current) return
           const v = videoRef.current
+          ensureVideoStream(v, streamRef.current)
           if (v && v.readyState >= 2 && !processing) {
             processing = true
             try {

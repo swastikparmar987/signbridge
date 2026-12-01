@@ -365,7 +365,9 @@ function place(h, S, dt, k, isL, m, beat, pulse) {
   const sway = SB.reduce ? 0 : 1;
   h.g.position.set(st.x * halfW, st.y * halfH + Math.sin(t * 0.9 + (isL ? 0 : 1.7)) * 0.04 * sway, 0);
   h.g.scale.setScalar(st.s * (1 + Math.sin(t * 1.1) * 0.005 * sway + (isL ? beat * 0.012 + pulse * 0.03 : 0)));
-  h.g.rotation.set(st.rx - m.y * 0.08 + Math.sin(t * 0.5 + (isL ? 0 : 2)) * 0.03 * sway, st.ry + m.x * 0.12 + Math.sin(t * 0.35) * 0.06 * sway, st.rz + Math.sin(t * 0.27) * 0.02 * sway);
+  /* the listener uses the left-hand model, which faces away by default: turn it so its palm faces the viewer */
+  const face = isL ? 0 : Math.PI;
+  h.g.rotation.set(st.rx - m.y * 0.08 + Math.sin(t * 0.5 + (isL ? 0 : 2)) * 0.03 * sway, face + st.ry + m.x * 0.12 + Math.sin(t * 0.35) * 0.06 * sway, st.rz + Math.sin(t * 0.27) * 0.02 * sway);
 }
 function joints3(h) {
   const { rig, pts } = h; if (!rig) return;

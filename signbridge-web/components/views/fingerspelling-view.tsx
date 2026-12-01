@@ -26,6 +26,7 @@ import {
 } from "@/lib/mediapipe-hands"
 import { useSignBridgeStore } from "@/lib/signbridge-store"
 import { SignBridgeMascot } from "@/components/brand/signbridge-mascot"
+import { ensureVideoStream } from "@/lib/video-stream"
 
 interface FingerspellingViewProps {
   onOpenMobileMenu?: () => void
@@ -240,6 +241,10 @@ export function FingerspellingView({ onOpenMobileMenu, onSwitchToIsolated }: Fin
         setFps(fpsCountRef.current)
         fpsCountRef.current = 0
         lastFpsTimeRef.current = now
+      }
+
+      if (isCameraRunningRef.current) {
+        ensureVideoStream(videoRef.current, mediaStreamRef.current)
       }
 
       if (
