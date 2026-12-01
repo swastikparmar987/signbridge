@@ -93,7 +93,9 @@ def build_palm_normals(raw_sequence: np.ndarray, eps: float = 1e-6) -> np.ndarra
     return normals
 
 
-def build_exp14_features(raw_sequence: np.ndarray, normalized_sequence: np.ndarray, feature_mode: str = "c") -> np.ndarray:
+def build_exp14_features(
+    raw_sequence: np.ndarray, normalized_sequence: np.ndarray, feature_mode: str = "c"
+) -> np.ndarray:
     """
     Build EXP14 feature set (255D, 258D, or 261D).
 
@@ -105,28 +107,24 @@ def build_exp14_features(raw_sequence: np.ndarray, normalized_sequence: np.ndarr
     Returns:
         Float32 feature tensor (T, D).
     """
-    base_252 = build_xyz_velocity_features(normalized_sequence) # (T, 252)
+    base_252 = build_xyz_velocity_features(normalized_sequence)  # (T, 252)
 
     mode = feature_mode.lower()
     if mode == "a":
-        disp = build_interhand_displacement(raw_sequence) # (T, 3)
+        disp = build_interhand_displacement(raw_sequence)  # (T, 3)
         return np.concatenate((base_252, disp), axis=1).astype(np.float32)
     elif mode == "b":
-        normals = build_palm_normals(raw_sequence) # (T, 6)
+        normals = build_palm_normals(raw_sequence)  # (T, 6)
         return np.concatenate((base_252, normals), axis=1).astype(np.float32)
     elif mode == "c":
-        disp = build_interhand_displacement(raw_sequence) # (T, 3)
-        normals = build_palm_normals(raw_sequence) # (T, 6)
+        disp = build_interhand_displacement(raw_sequence)  # (T, 3)
+        normals = build_palm_normals(raw_sequence)  # (T, 6)
         return np.concatenate((base_252, disp, normals), axis=1).astype(np.float32)
     else:
         raise ValueError(f"Unknown EXP14 feature mode: {feature_mode}. Expected 'a', 'b', or 'c'.")
 
 
-def build_body_aware_features(
-    raw_sequence: np.ndarray,
-    pose_sequence: np.ndarray,
-    eps: float = 1e-6
-) -> np.ndarray:
+def build_body_aware_features(raw_sequence: np.ndarray, pose_sequence: np.ndarray, eps: float = 1e-6) -> np.ndarray:
     """
     Compute compact 31D body/spatial relative features per frame (T, 31).
 
@@ -202,14 +200,22 @@ def build_body_aware_features(
         head_torso_vec = (p_nose - p_torso) / scale
         pose_valid = np.array([1.0], dtype=np.float32)
 
-        feat_vec = np.concatenate([
-            w0_torso, w1_torso,
-            w0_head, w1_head,
-            w0_sh_L, w1_sh_R,
-            w0_ear_L, w1_ear_R,
-            sh_vec, head_torso_vec,
-            pose_valid
-        ], axis=0).astype(np.float32)
+        feat_vec = np.concatenate(
+            [
+                w0_torso,
+                w1_torso,
+                w0_head,
+                w1_head,
+                w0_sh_L,
+                w1_sh_R,
+                w0_ear_L,
+                w1_ear_R,
+                sh_vec,
+                head_torso_vec,
+                pose_valid,
+            ],
+            axis=0,
+        ).astype(np.float32)
 
         body_features[t] = feat_vec
 
@@ -217,9 +223,7 @@ def build_body_aware_features(
 
 
 def build_exp15_features(
-    raw_sequence: np.ndarray,
-    normalized_sequence: np.ndarray,
-    pose_sequence: np.ndarray
+    raw_sequence: np.ndarray, normalized_sequence: np.ndarray, pose_sequence: np.ndarray
 ) -> np.ndarray:
     """
     Build EXP15 feature set (292D: 261D EXP14-C + 31D Body Features).

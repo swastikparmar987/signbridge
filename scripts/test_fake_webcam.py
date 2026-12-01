@@ -1,13 +1,14 @@
 import asyncio
 import json
 import subprocess
-import time
 import urllib.request
 from pathlib import Path
+
 import websockets
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES_DIR = PROJECT_ROOT / "tests" / "fixtures"
+
 
 async def run_cdp_fake_camera_test(y4m_path, wait_before_capture=2.5, capture_wait=3.5):
     brave_bin = "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
@@ -37,6 +38,7 @@ async def run_cdp_fake_camera_test(y4m_path, wait_before_capture=2.5, capture_wa
         console_logs = []
 
         async with websockets.connect(ws_url) as ws:
+
             async def reader():
                 while True:
                     try:
@@ -83,16 +85,16 @@ async def run_cdp_fake_camera_test(y4m_path, wait_before_capture=2.5, capture_wa
 
             # 2. Navigate to Live Translate view
             print("Switching to Live Translate view...")
-            await send_command("Runtime.evaluate", {
-                "expression": "document.querySelector('[data-nav=\"live\"]').click()"
-            })
+            await send_command(
+                "Runtime.evaluate", {"expression": "document.querySelector('[data-nav=\"live\"]').click()"}
+            )
             await asyncio.sleep(1.0)
 
             # 3. Click "Start Camera" if overlay visible
             print("Starting camera...")
-            await send_command("Runtime.evaluate", {
-                "expression": "document.getElementById('btn-start-camera')?.click()"
-            })
+            await send_command(
+                "Runtime.evaluate", {"expression": "document.getElementById('btn-start-camera')?.click()"}
+            )
             print("Camera started.")
 
             # 4. Wait for fake webcam feed, MediaPipe hand tracking, and continuous inference
@@ -120,10 +122,7 @@ async def run_cdp_fake_camera_test(y4m_path, wait_before_capture=2.5, capture_wa
               });
             })()
             """
-            eval_resp = await send_command("Runtime.evaluate", {
-                "expression": eval_expr,
-                "returnByValue": True
-            })
+            eval_resp = await send_command("Runtime.evaluate", {"expression": eval_expr, "returnByValue": True})
 
             reader_task.cancel()
 
@@ -138,6 +137,7 @@ async def run_cdp_fake_camera_test(y4m_path, wait_before_capture=2.5, capture_wa
         except Exception:
             proc.kill()
 
+
 def main():
     print("=" * 75)
     print("🤖 PHASE 5: REPRODUCIBLE END-TO-END FAKE WEBCAM TEST")
@@ -146,8 +146,8 @@ def main():
     test_cases = [
         ("APPLE", "fake_apple.y4m"),
         ("LABEL", "fake_label.y4m"),
-        ("BLUE",  "fake_blue.y4m"),
-        ("LOVE",  "fake_love.y4m"),
+        ("BLUE", "fake_blue.y4m"),
+        ("LOVE", "fake_love.y4m"),
         ("WATER", "fake_water.y4m"),
     ]
 
@@ -171,13 +171,9 @@ def main():
         for l in logs[-4:]:
             print(f"   [Browser Log] {l}")
 
-        all_results.append({
-            "target": target_gloss,
-            "top1": p_gloss,
-            "confidence": conf,
-            "top5": top5,
-            "status": status_str
-        })
+        all_results.append(
+            {"target": target_gloss, "top1": p_gloss, "confidence": conf, "top5": top5, "status": status_str}
+        )
 
     print("\n" + "=" * 75)
     print("🏁 FINAL FAKE WEBCAM SUMMARY:")
@@ -185,6 +181,7 @@ def main():
     for r in all_results:
         print(f"   {r['target']:<10} | Top-1: {r['top1']:<15} | Conf: {r['confidence']:<8} | {r['status']}")
     print("=" * 75)
+
 
 if __name__ == "__main__":
     main()

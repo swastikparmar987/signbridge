@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 import numpy as np
 
@@ -118,18 +118,18 @@ def _clean_exemplar(raw: np.ndarray) -> np.ndarray:
     return res32.astype(np.float32)
 
 
-def _finger_extension_ratios(hand: np.ndarray) -> Dict[str, float]:
+def _finger_extension_ratios(hand: np.ndarray) -> dict[str, float]:
     """Return 0..1 extension score per finger from tip distance vs palm scale."""
     palm_scale = max(float(np.linalg.norm(hand[9] - hand[0])), 0.03)
-    ratios: Dict[str, float] = {}
-    for name, (cmc, mcp, pip, tip) in FINGER_CHAINS.items():
+    ratios: dict[str, float] = {}
+    for name, (cmc, mcp, _pip, tip) in FINGER_CHAINS.items():
         reach = float(np.linalg.norm(hand[tip] - hand[mcp if name != "Thumb" else cmc]))
         ext = float(np.linalg.norm(hand[tip] - hand[0])) / palm_scale
         ratios[name] = float(np.clip((reach / palm_scale + ext * 0.5) / 1.45, 0.0, 1.0))
     return ratios
 
 
-def _describe_sign(gloss: str, seq32: np.ndarray) -> Tuple[bool, str, str, List[str]]:
+def _describe_sign(gloss: str, seq32: np.ndarray) -> tuple[bool, str, str, list[str]]:
     """Derive hand count, dominant handshape label, and 3 concrete signing cues."""
     m0 = _active_mask(seq32[:, :21, :])
     m1 = _active_mask(seq32[:, 21:42, :])
@@ -161,7 +161,11 @@ def _describe_sign(gloss: str, seq32: np.ndarray) -> Tuple[bool, str, str, List[
 
     # Wrist location zone from normalized image y (0 top -> 1 bottom)
     wy = float(start_frame[0, 1])
-    height_zone = "head or forehead level" if wy < 0.45 else ("chin / upper chest height" if wy < 0.68 else "neutral mid-torso signing space")
+    height_zone = (
+        "head or forehead level"
+        if wy < 0.45
+        else ("chin / upper chest height" if wy < 0.68 else "neutral mid-torso signing space")
+    )
 
     # Motion displacement vector from start to peak excursion
     wrists = active_frames[:, 0, :]
@@ -172,7 +176,7 @@ def _describe_sign(gloss: str, seq32: np.ndarray) -> Tuple[bool, str, str, List[
     total_path = float(np.linalg.norm(np.diff(wrists[:, :2], axis=0), axis=-1).sum()) if len(wrists) > 1 else 0.0
     end_return = float(np.linalg.norm(end_frame[0, :2] - start_frame[0, :2]))
 
-    dirs: List[str] = []
+    dirs: list[str] = []
     if abs(dy) > 0.045:
         dirs.append("upward" if dy < 0 else "downward")
     if abs(dx) > 0.045:
@@ -202,11 +206,11 @@ def _describe_sign(gloss: str, seq32: np.ndarray) -> Tuple[bool, str, str, List[
     return two_hand, handshape, motion_phrase, steps
 
 
-def build_cache(out_path: Path, splits: Tuple[str, ...] = ("val", "test", "train")) -> Dict[str, Any]:
-    names: List[str] = json.loads((PACKED_DIR / "class_names.json").read_text(encoding="utf-8"))
+def build_cache(out_path: Path, splits: tuple[str, ...] = ("val", "test", "train")) -> dict[str, Any]:
+    names: list[str] = json.loads((PACKED_DIR / "class_names.json").read_text(encoding="utf-8"))
     num_classes = len(names)
 
-    by_class: Dict[int, List[Tuple[np.ndarray, np.ndarray]]] = {i: [] for i in range(num_classes)}
+    {i: [] for i in range(num_classes)}
     loaded_splits = []
     for sp in splits:
         x_p = PACKED_DIR / f"{sp}_x.npy"
@@ -215,7 +219,7 @@ def build_cache(out_path: Path, splits: Tuple[str, ...] = ("val", "test", "train
             loaded_splits.append((sp, np.load(x_p, mmap_mode="r"), np.load(y_p, mmap_mode="r")))
 
     # Pre-index first 10 candidate row indices per class across splits for O(1) pass
-    split_indices: List[Tuple[str, np.ndarray, np.ndarray]] = loaded_splits
+    split_indices: list[tuple[str, np.ndarray, np.ndarray]] = loaded_splits
     class_best_score = np.full(num_classes, -1e9, dtype=np.float32)
     class_best_raw = np.zeros((num_classes, 32, 42, 3), dtype=np.float32)
 
@@ -243,8 +247,8 @@ def build_cache(out_path: Path, splits: Tuple[str, ...] = ("val", "test", "train
 
     frames_out = np.zeros((num_classes, 32, 42, 3), dtype=np.float16)
     two_hand_out = np.zeros(num_classes, dtype=bool)
-    handshapes: List[str] = []
-    steps_list: List[List[str]] = []
+    handshapes: list[str] = []
+    steps_list: list[list[str]] = []
 
     for cid, gloss in enumerate(names):
         cleaned = _clean_exemplar(class_best_raw[cid])

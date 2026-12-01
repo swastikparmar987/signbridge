@@ -126,7 +126,12 @@ class TestApiContinuousPipeline(unittest.TestCase):
             ts = [(pos + k) * dt_ms for k in range(len(chunk))]
             r = self.client.post(
                 "/api/continuous/stream",
-                json={"session_id": sid, "frames": chunk.tolist(), "timestamps_ms": ts, "model_variant": "production_exp13"},
+                json={
+                    "session_id": sid,
+                    "frames": chunk.tolist(),
+                    "timestamps_ms": ts,
+                    "model_variant": "production_exp13",
+                },
             )
             self.assertEqual(r.status_code, 200)
             data = r.json()
@@ -307,6 +312,8 @@ class TestApiContinuousPipeline(unittest.TestCase):
             self.assertEqual(len(sdata["steps"]), 3)
 
     def test_personalization_isolated_per_new_user(self):
+        if not self.has_packed:
+            self.skipTest("landmark_cache_packed not present")
         clips = self._pick_two_active_clips()
         self.assertGreaterEqual(len(clips), 1)
         base_clip = clips[0][1]

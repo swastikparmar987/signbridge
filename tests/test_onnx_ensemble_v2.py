@@ -27,7 +27,11 @@ class TestONNXEnsembleV2(unittest.TestCase):
             [
                 (
                     SignBridgePredictor(
-                        checkpoint_path=PROJECT_ROOT / "trained_models" / "full_2731" / "exp16_kinematic_conformer" / "best_model.pth",
+                        checkpoint_path=PROJECT_ROOT
+                        / "trained_models"
+                        / "full_2731"
+                        / "exp16_kinematic_conformer"
+                        / "best_model.pth",
                         device="cpu",
                         ood_threshold=0.4842,
                     ),
@@ -35,7 +39,11 @@ class TestONNXEnsembleV2(unittest.TestCase):
                 ),
                 (
                     SignBridgePredictor(
-                        checkpoint_path=PROJECT_ROOT / "trained_models" / "full_2731" / "exp17_pyramid_bigru" / "best_model.pth",
+                        checkpoint_path=PROJECT_ROOT
+                        / "trained_models"
+                        / "full_2731"
+                        / "exp17_pyramid_bigru"
+                        / "best_model.pth",
                         device="cpu",
                         ood_threshold=0.4842,
                     ),
@@ -115,7 +123,10 @@ try:
 
     tts = client.post("/api/tts/speak", json={"text": "Hello"})
     assert tts.status_code == 200, tts.text
-    assert tts.json()["success"] is False
+    # Without Kokoro the service uses its cloud fallback; either outcome must be well-formed
+    tj = tts.json()
+    assert tj["success"] in (True, False), tj
+    assert (tj["audio_url"] is not None) == tj["success"], tj
 
     import psutil
     rss_mb = psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024)

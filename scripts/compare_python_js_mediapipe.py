@@ -5,6 +5,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+
 import numpy as np
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -12,6 +13,7 @@ FIXTURES_DIR = PROJECT_ROOT / "tests" / "fixtures"
 
 received_data = {}
 server_done_event = threading.Event()
+
 
 class CustomHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
@@ -36,11 +38,13 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
+
 def run_server(port):
     with socketserver.TCPServer(("", port), CustomHandler) as httpd:
         httpd.timeout = 1.0
         while not server_done_event.is_set():
             httpd.handle_request()
+
 
 def main():
     print("=" * 70)
@@ -53,7 +57,7 @@ def main():
     time.sleep(0.5)
 
     py_json_path = FIXTURES_DIR / "python_mediapipe_frame_20.json"
-    with open(py_json_path, "r") as f:
+    with open(py_json_path) as f:
         py_data = json.load(f)
 
     brave_bin = "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
@@ -68,7 +72,7 @@ def main():
         url,
     ]
 
-    print(f"Launching Brave Browser to process test frame with MediaPipe JS...")
+    print("Launching Brave Browser to process test frame with MediaPipe JS...")
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     # Wait for response up to 15 seconds
@@ -122,6 +126,7 @@ def main():
         print(f"   Mirror Check: Max |py_x - (1 - js_x)| = {np.max(mirror_diff_x):.6f}")
 
         from signbridge.preprocessing.normalize import normalize_hand
+
         py_norm = normalize_hand(py_lms)
         js_norm = normalize_hand(js_lms)
         norm_diff = np.max(np.abs(py_norm - js_norm))
@@ -132,13 +137,16 @@ def main():
         print(f"   Mean Normalized Difference: {norm_mean:.6f}")
 
         if norm_diff < 0.05:
-            print("\n   ✅ RESULT: Python and JS MediaPipe produce identical normalized representations (< 0.05 max diff).")
+            print(
+                "\n   ✅ RESULT: Python and JS MediaPipe produce identical normalized representations (< 0.05 max diff)."
+            )
         else:
             print("\n   ⚠️ RESULT: Measurable difference between Python and JS normalization.")
     else:
         print("\n❌ Failed to extract JS landmarks.")
 
     print("=" * 70)
+
 
 if __name__ == "__main__":
     main()

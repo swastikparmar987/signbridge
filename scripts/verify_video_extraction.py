@@ -1,10 +1,12 @@
 from pathlib import Path
+
 import cv2
 import numpy as np
 
+from signbridge.inference.predictor import SignBridgePredictor
 from signbridge.preprocessing.landmarks import extract_hand_sequence, get_sampled_frame_indices
 from signbridge.preprocessing.normalize import normalize_sequence
-from signbridge.inference.predictor import SignBridgePredictor
+
 
 def verify_video_extraction():
     video_path = Path("dataset/ASL_Citizen/videos/10506892472594931-APPLE.mp4")
@@ -58,6 +60,7 @@ def verify_video_extraction():
     print(f"9. Video Prediction:    {p_video['predicted_gloss']} ({p_video['confidence']:.2f}%)")
     print("   Top-5 Video:        ", [(p["gloss"], f"{p['confidence']:.2f}%") for p in p_video["top_k"]])
     print("=" * 60)
+
 
 if __name__ == "__main__":
     verify_video_extraction()

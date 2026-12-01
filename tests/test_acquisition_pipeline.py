@@ -1,7 +1,7 @@
-import os
 import tempfile
 import unittest
 from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -9,9 +9,9 @@ pd = pytest.importorskip("pandas")
 pytest.importorskip("cv2", reason="opencv is only needed for the data-acquisition tooling")
 
 from scripts.scale_msasl_acquisition import (
+    ManifestManager,
     classify_youtube_error,
     get_cookie_options,
-    ManifestManager,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -30,10 +30,14 @@ class TestAcquisitionPipeline(unittest.TestCase):
         self.assertEqual(status, "unavailable")
 
         # 2. Bot challenge / sign-in requirements
-        status, _ = classify_youtube_error("ERROR: [youtube] UXetwN_cI5A: Sign in to confirm you’re not a bot. Use --cookies-from-browser")
+        status, _ = classify_youtube_error(
+            "ERROR: [youtube] UXetwN_cI5A: Sign in to confirm you’re not a bot. Use --cookies-from-browser"
+        )
         self.assertEqual(status, "bot_challenge")
 
-        status, _ = classify_youtube_error("ERROR: [youtube] TnJQtTYVTtg: Please sign in. Use --cookies-from-browser or --cookies")
+        status, _ = classify_youtube_error(
+            "ERROR: [youtube] TnJQtTYVTtg: Please sign in. Use --cookies-from-browser or --cookies"
+        )
         self.assertEqual(status, "bot_challenge")
 
         # 3. Transient network errors

@@ -13,7 +13,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import numpy as np
 import torch
@@ -59,7 +59,9 @@ def perturb_drop_frames(x_np: np.ndarray, keep_ratio: float = 0.80) -> np.ndarra
 
 
 @torch.no_grad()
-def build_ood_features(raw_stabilized_x: np.ndarray, device: torch.device, num_ood: int = 300, seed: int = 123) -> torch.Tensor:
+def build_ood_features(
+    raw_stabilized_x: np.ndarray, device: torch.device, num_ood: int = 300, seed: int = 123
+) -> torch.Tensor:
     rng = np.random.default_rng(seed)
     idx = rng.choice(len(raw_stabilized_x), size=min(num_ood, len(raw_stabilized_x)), replace=False)
     sample_t = torch.from_numpy(raw_stabilized_x[idx]).to(device=device, dtype=torch.float32)
@@ -68,11 +70,11 @@ def build_ood_features(raw_stabilized_x: np.ndarray, device: torch.device, num_o
 
 
 def score_blended_probs(
-    logits_list: List[np.ndarray],
-    weights: List[float],
-    temps: List[float],
+    logits_list: list[np.ndarray],
+    weights: list[float],
+    temps: list[float],
     y_np: np.ndarray,
-) -> Dict[str, float]:
+) -> dict[str, float]:
     total_w = sum(weights)
     norm_w = [w / max(1e-8, total_w) for w in weights]
     blended = None
@@ -89,11 +91,11 @@ def score_blended_probs(
 
 
 def optimize_ensemble_on_val(
-    val_outputs: List[Dict[str, Any]],
-    val_mir_outputs: List[Dict[str, Any]],
-    val_ood_scores: List[np.ndarray],
+    val_outputs: list[dict[str, Any]],
+    val_mir_outputs: list[dict[str, Any]],
+    val_ood_scores: list[np.ndarray],
     val_y: np.ndarray,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Grid-search ensemble weights, softmax temperatures, and OOD threshold strictly on val."""
     n_models = len(val_outputs)
     if n_models == 1:
@@ -150,7 +152,9 @@ def optimize_ensemble_on_val(
     }
 
 
-def benchmark_predictor_latency(pred: Any, test_x: np.ndarray, n_warmup: int = 10, n_trials: int = 60) -> Dict[str, float]:
+def benchmark_predictor_latency(
+    pred: Any, test_x: np.ndarray, n_warmup: int = 10, n_trials: int = 60
+) -> dict[str, float]:
     for i in range(n_warmup):
         pred.predict_sequence(test_x[i], is_normalized=False, top_k=5)
     lats = []
@@ -182,10 +186,12 @@ def main() -> None:
         type=str,
         default="trained_models/full_2731/ensemble_v2",
     )
-    parser.add_argument("--force-promote", action="store_true", help="Promote even if strict gate isn't met (not recommended)")
+    parser.add_argument(
+        "--force-promote", action="store_true", help="Promote even if strict gate isn't met (not recommended)"
+    )
     args = parser.parse_args()
 
-    ckpts: List[Path] = []
+    ckpts: list[Path] = []
     for p_str in (args.exp16, args.exp17):
         if p_str:
             p = ROOT / p_str if not Path(p_str).is_absolute() else Path(p_str)
@@ -311,10 +317,7 @@ def main() -> None:
     if device.type == "mps":
         torch.mps.empty_cache()
 
-    ens_predictors = [
-        (SignBridgePredictor(p, ood_threshold=ood_threshold), w)
-        for (p, _, _), w in zip(models, weights)
-    ]
+    ens_predictors = [(SignBridgePredictor(p, ood_threshold=ood_threshold), w) for (p, _, _), w in zip(models, weights)]
     live_ens = EnsemblePredictor(ens_predictors, temperatures=temps, ood_threshold=ood_threshold)
     lat_stats = benchmark_predictor_latency(live_ens, test_x_raw)
 

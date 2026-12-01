@@ -15,7 +15,6 @@ Feature breakdown per frame (476 dims total):
 
 from __future__ import annotations
 
-from typing import Tuple
 import numpy as np
 
 try:
@@ -24,18 +23,48 @@ except ImportError:
     torch = None
 
 BONE_PARENTS = [
-    0, 1, 2, 3,
-    0, 5, 6, 7,
-    0, 9, 10, 11,
-    0, 13, 14, 15,
-    0, 17, 18, 19,
+    0,
+    1,
+    2,
+    3,
+    0,
+    5,
+    6,
+    7,
+    0,
+    9,
+    10,
+    11,
+    0,
+    13,
+    14,
+    15,
+    0,
+    17,
+    18,
+    19,
 ]
 BONE_CHILDREN = [
-    1, 2, 3, 4,
-    5, 6, 7, 8,
-    9, 10, 11, 12,
-    13, 14, 15, 16,
-    17, 18, 19, 20,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
 ]
 
 # 15 sequential joint triplets (parent -> mid -> child) per hand
@@ -54,7 +83,7 @@ def _hand_features_torch(
     hand: torch.Tensor,
     active: torch.Tensor,
     eps: float = 1e-4,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     Compute per-hand geometric and local kinematic features.
     hand: (B, T, 21, 3), active: (B, T, 1)
@@ -184,13 +213,20 @@ def build_kinematic_v2_torch(raw_sequence: torch.Tensor, eps: float = 1e-4) -> t
 
     features = torch.cat(
         [
-            loc0, loc1,
-            vel0, vel1,
-            bone0, bone1,
-            flex0, flex1,
-            dist0, dist1,
-            pn0, pn1,
-            inter_disp, inter_vel,
+            loc0,
+            loc1,
+            vel0,
+            vel1,
+            bone0,
+            bone1,
+            flex0,
+            flex1,
+            dist0,
+            dist1,
+            pn0,
+            pn1,
+            inter_disp,
+            inter_vel,
             *traj_feats,
             scalars,
         ],
@@ -203,7 +239,7 @@ def _hand_features_numpy(
     hand: np.ndarray,
     active: np.ndarray,
     eps: float = 1e-4,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Pure-NumPy counterpart of _hand_features_torch() matching float32 outputs for ONNX inference.
     hand: (B, T, 21, 3), active: (B, T, 1)
@@ -322,13 +358,20 @@ def build_kinematic_v2_numpy(raw_sequence: np.ndarray, eps: float = 1e-4) -> np.
 
     features = np.concatenate(
         [
-            loc0, loc1,
-            vel0, vel1,
-            bone0, bone1,
-            flex0, flex1,
-            dist0, dist1,
-            pn0, pn1,
-            inter_disp, inter_vel,
+            loc0,
+            loc1,
+            vel0,
+            vel1,
+            bone0,
+            bone1,
+            flex0,
+            flex1,
+            dist0,
+            dist1,
+            pn0,
+            pn1,
+            inter_disp,
+            inter_vel,
             *traj_feats,
             scalars,
         ],

@@ -1,27 +1,27 @@
 import json
 import time
-from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Any
+
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
-from signbridge.inference.model import GRUClassifier, get_default_device
+from signbridge.inference.model import GRUClassifier
 from signbridge.training.config import (
     ExperimentConfig,
-    set_seed,
     get_device,
+    set_seed,
 )
 from signbridge.training.dataset import create_dataloaders, create_full_dataloaders
-from signbridge.training.model import (
-    create_scratch_model,
-    create_pretrained_model,
-    load_full_pretrained_model,
-    freeze_gru,
-    unfreeze_gru,
-    save_checkpoint,
-)
 from signbridge.training.metrics import compute_topk_accuracies
+from signbridge.training.model import (
+    create_pretrained_model,
+    create_scratch_model,
+    freeze_gru,
+    load_full_pretrained_model,
+    save_checkpoint,
+    unfreeze_gru,
+)
 
 
 def train_one_epoch(
@@ -31,7 +31,7 @@ def train_one_epoch(
     optimizer: torch.optim.Optimizer,
     device: torch.device,
     grad_clip: float = 1.0,
-) -> Dict[str, float]:
+) -> dict[str, float]:
     """Train model for one epoch."""
     model.train()
     total_loss = 0.0
@@ -72,7 +72,7 @@ def validate(
     dataloader: DataLoader,
     criterion: nn.Module,
     device: torch.device,
-) -> Dict[str, float]:
+) -> dict[str, float]:
     """Validate model and compute Top-1, Top-3, and Top-5 accuracy."""
     model.eval()
     total_loss = 0.0
@@ -107,7 +107,7 @@ def validate(
     }
 
 
-def run_training(config: ExperimentConfig) -> Dict[str, Any]:
+def run_training(config: ExperimentConfig) -> dict[str, Any]:
     """
     Execute full training procedure for an experiment configuration.
     Supports two-phase training (frozen head warmup -> full unfreeze).
@@ -128,7 +128,9 @@ def run_training(config: ExperimentConfig) -> Dict[str, Any]:
         augmentation_config=config.augmentation,
         seed=config.seed,
     )
-    print(f"   Dataset: Train={len(train_loader.dataset)}, Val={len(val_loader.dataset)}, Test={len(test_loader.dataset)} samples")
+    print(
+        f"   Dataset: Train={len(train_loader.dataset)}, Val={len(val_loader.dataset)}, Test={len(test_loader.dataset)} samples"
+    )
 
     # Initialize Model
     if config.pretrained_checkpoint:
@@ -145,7 +147,7 @@ def run_training(config: ExperimentConfig) -> Dict[str, Any]:
     model = model.to(device)
     criterion = nn.CrossEntropyLoss()
 
-    history: List[Dict[str, Any]] = []
+    history: list[dict[str, Any]] = []
     best_val_top1 = -1.0
     best_epoch = -1
     epochs_no_improve = 0
@@ -169,9 +171,7 @@ def run_training(config: ExperimentConfig) -> Dict[str, Any]:
         for epoch in range(1, config.phase1_epochs + 1):
             total_epoch_count += 1
             t0 = time.time()
-            train_metrics = train_one_epoch(
-                model, train_loader, criterion, optimizer1, device, config.grad_clip
-            )
+            train_metrics = train_one_epoch(model, train_loader, criterion, optimizer1, device, config.grad_clip)
             val_metrics = validate(model, val_loader, criterion, device)
             elapsed = time.time() - t0
 
@@ -212,7 +212,9 @@ def run_training(config: ExperimentConfig) -> Dict[str, Any]:
     # PHASE 2: Full End-to-End Training / Fine-Tuning
     # =========================================================================
     if config.phase2_epochs > 0:
-        print(f"\n--- PHASE 2: Full Training ({config.phase2_epochs} epochs max, lr={config.phase2_lr}, unfrozen GRU) ---")
+        print(
+            f"\n--- PHASE 2: Full Training ({config.phase2_epochs} epochs max, lr={config.phase2_lr}, unfrozen GRU) ---"
+        )
         unfreeze_gru(model)
 
         optimizer2 = torch.optim.Adam(
@@ -232,9 +234,7 @@ def run_training(config: ExperimentConfig) -> Dict[str, Any]:
             t0 = time.time()
             current_lr = optimizer2.param_groups[0]["lr"]
 
-            train_metrics = train_one_epoch(
-                model, train_loader, criterion, optimizer2, device, config.grad_clip
-            )
+            train_metrics = train_one_epoch(model, train_loader, criterion, optimizer2, device, config.grad_clip)
             val_metrics = validate(model, val_loader, criterion, device)
             scheduler.step(val_metrics["val_top1"])
             elapsed = time.time() - t0
@@ -278,7 +278,9 @@ def run_training(config: ExperimentConfig) -> Dict[str, Any]:
 
             # Early stopping check
             if epochs_no_improve >= config.patience:
-                print(f"\n   ⏹️ Early stopping triggered after {epochs_no_improve} epochs with no validation improvement.")
+                print(
+                    f"\n   ⏹️ Early stopping triggered after {epochs_no_improve} epochs with no validation improvement."
+                )
                 break
 
     # Save training history
@@ -310,7 +312,7 @@ def run_training(config: ExperimentConfig) -> Dict[str, Any]:
     }
 
 
-def run_full_training(config: ExperimentConfig) -> Dict[str, Any]:
+def run_full_training(config: ExperimentConfig) -> dict[str, Any]:
     """
     Execute full 2,731-class training / fine-tuning procedure.
     """
@@ -330,7 +332,9 @@ def run_full_training(config: ExperimentConfig) -> Dict[str, Any]:
         augmentation_config=config.augmentation,
         seed=config.seed,
     )
-    print(f"   Dataset: Train={len(train_loader.dataset)}, Val={len(val_loader.dataset)}, Test={len(test_loader.dataset)} samples across {len(class_names)} classes")
+    print(
+        f"   Dataset: Train={len(train_loader.dataset)}, Val={len(val_loader.dataset)}, Test={len(test_loader.dataset)} samples across {len(class_names)} classes"
+    )
 
     # Load Full Pretrained Model
     if config.pretrained_checkpoint:
@@ -357,15 +361,17 @@ def run_full_training(config: ExperimentConfig) -> Dict[str, Any]:
         f"({init_elapsed:.1f}s)"
     )
 
-    history: List[Dict[str, Any]] = [{
-        "phase": 2,
-        "epoch": 0,
-        "lr": config.phase2_lr,
-        "train_loss": None,
-        "train_accuracy": None,
-        **val_init,
-        "elapsed_sec": round(init_elapsed, 2),
-    }]
+    history: list[dict[str, Any]] = [
+        {
+            "phase": 2,
+            "epoch": 0,
+            "lr": config.phase2_lr,
+            "train_loss": None,
+            "train_accuracy": None,
+            **val_init,
+            "elapsed_sec": round(init_elapsed, 2),
+        }
+    ]
 
     best_val_top1 = val_init["val_top1"]
     best_epoch = 0
@@ -403,9 +409,7 @@ def run_full_training(config: ExperimentConfig) -> Dict[str, Any]:
         t0 = time.time()
         current_lr = optimizer.param_groups[0]["lr"]
 
-        train_metrics = train_one_epoch(
-            model, train_loader, criterion, optimizer, device, config.grad_clip
-        )
+        train_metrics = train_one_epoch(model, train_loader, criterion, optimizer, device, config.grad_clip)
         val_metrics = validate(model, val_loader, criterion, device)
         scheduler.step(val_metrics["val_top1"])
         elapsed = time.time() - t0
@@ -504,4 +508,3 @@ def run_full_training(config: ExperimentConfig) -> Dict[str, Any]:
         "checkpoint_path": str(best_checkpoint_path),
         "history_file": str(history_file),
     }
-

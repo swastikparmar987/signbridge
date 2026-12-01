@@ -1,12 +1,12 @@
-from typing import Tuple, Optional
 import numpy as np
+
 from signbridge.training.config import AugmentationConfig
 
 
 class LandmarkAugmentor:
     """
     Safe raw landmark augmentation pipeline for ASL sequences.
-    
+
     CRITICAL RULES:
     1. Augment RAW landmarks BEFORE normalization.
     2. Zero frames (missing hands) must NEVER be converted into fake hands.
@@ -14,16 +14,16 @@ class LandmarkAugmentor:
     4. No aggressive dropping or distorted lifecycle of signs.
     """
 
-    def __init__(self, config: Optional[AugmentationConfig] = None):
+    def __init__(self, config: AugmentationConfig | None = None):
         self.config = config or AugmentationConfig(enabled=True)
 
     def __call__(self, sequence: np.ndarray) -> np.ndarray:
         """
         Apply safe augmentations to a raw landmark sequence.
-        
+
         Args:
             sequence: np.ndarray of shape (32, 42, 3) or (32, 126)
-            
+
         Returns:
             np.ndarray of shape (32, 42, 3), float32
         """
@@ -62,15 +62,9 @@ class LandmarkAugmentor:
         Resample sequence in time with mild speed variation and jitter.
         Uses nearest-neighbor indexing to strictly preserve exact zero frames.
         """
-        speed = np.random.uniform(
-            self.config.temporal_speed_range[0],
-            self.config.temporal_speed_range[1]
-        )
-        jitter = np.random.randint(
-            -self.config.temporal_jitter_frames,
-            self.config.temporal_jitter_frames + 1
-        )
-        
+        speed = np.random.uniform(self.config.temporal_speed_range[0], self.config.temporal_speed_range[1])
+        jitter = np.random.randint(-self.config.temporal_jitter_frames, self.config.temporal_jitter_frames + 1)
+
         # Center of time axis is 15.5
         t = np.arange(32, dtype=np.float32)
         center = 15.5
@@ -86,25 +80,23 @@ class LandmarkAugmentor:
         """
         # For each frame and each of the two hands (21 landmarks each)
         for h_start, h_end in [(0, 21), (21, 42)]:
-            hand = seq[:, h_start:h_end, :] # (32, 21, 3)
+            hand = seq[:, h_start:h_end, :]  # (32, 21, 3)
             # Find frames where this hand is active
-            hand_norm = np.linalg.norm(hand, axis=(1, 2)) # (32,)
+            hand_norm = np.linalg.norm(hand, axis=(1, 2))  # (32,)
             active_frames = np.where(hand_norm > 1e-4)[0]
-            
+
             if len(active_frames) == 0:
                 continue
 
             # Sample scale factor per coordinate axis: [sx, sy, sz]
             scale = np.random.uniform(
-                self.config.spatial_scale_range[0],
-                self.config.spatial_scale_range[1],
-                size=(1, 1, 3)
+                self.config.spatial_scale_range[0], self.config.spatial_scale_range[1], size=(1, 1, 3)
             ).astype(np.float32)
 
             # Center scaling on the hand centroid of each active frame
             for f in active_frames:
-                frame_hand = hand[f] # (21, 3)
-                wrist = frame_hand[0:1, :] # Landmark 0
+                frame_hand = hand[f]  # (21, 3)
+                wrist = frame_hand[0:1, :]  # Landmark 0
                 scaled_hand = wrist + (frame_hand - wrist) * scale[0]
                 seq[f, h_start:h_end, :] = scaled_hand
 
@@ -120,7 +112,7 @@ class LandmarkAugmentor:
         cos_a, sin_a = np.cos(angle), np.sin(angle)
         rotation = np.array([[cos_a, -sin_a], [sin_a, cos_a]], dtype=np.float32)
         for h_start in (0, 21):
-            hand = seq[:, h_start:h_start + 21]
+            hand = seq[:, h_start : h_start + 21]
             active = np.linalg.norm(hand, axis=(1, 2)) > 1e-4
             for frame_idx in np.where(active)[0]:
                 wrist = hand[frame_idx, 0].copy()
@@ -159,7 +151,7 @@ class LandmarkAugmentor:
 
         # Landmark activity mask: shape (32, 42)
         lm_norm = np.linalg.norm(seq, axis=-1)
-        active_mask = (lm_norm > 1e-4) # (32, 42)
+        active_mask = lm_norm > 1e-4  # (32, 42)
 
         noise = np.random.normal(0.0, sigma, size=seq.shape).astype(np.float32)
         # Apply noise only to active landmarks

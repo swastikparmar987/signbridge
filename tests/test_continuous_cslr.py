@@ -1,4 +1,5 @@
 import unittest
+
 import numpy as np
 
 from signbridge.continuous import (
@@ -189,7 +190,13 @@ class TestContinuousCSLR(unittest.TestCase):
             0.0,
             280.0,
             "live_tail",
-            {"predicted_gloss": "FIREMAN1", "confidence": 0.64, "is_no_sign": False, "ood_prob": 0.99, "top_k": [{"gloss": "FIREMAN1", "confidence": 0.64}]},
+            {
+                "predicted_gloss": "FIREMAN1",
+                "confidence": 0.64,
+                "is_no_sign": False,
+                "ood_prob": 0.99,
+                "top_k": [{"gloss": "FIREMAN1", "confidence": 0.64}],
+            },
             stroke_id=1,
         )
         self.assertIsNotNone(t1)
@@ -197,7 +204,13 @@ class TestContinuousCSLR(unittest.TestCase):
             0.0,
             420.0,
             "live_tail",
-            {"predicted_gloss": "HELLO", "confidence": 0.78, "is_no_sign": False, "ood_prob": 0.99, "top_k": [{"gloss": "HELLO", "confidence": 0.78}]},
+            {
+                "predicted_gloss": "HELLO",
+                "confidence": 0.78,
+                "is_no_sign": False,
+                "ood_prob": 0.99,
+                "top_k": [{"gloss": "HELLO", "confidence": 0.78}],
+            },
             stroke_id=1,
         )
         self.assertIsNone(t2)

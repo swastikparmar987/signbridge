@@ -5,7 +5,7 @@ fallback logic without model weights or network access, so they run in CI and fr
 """
 
 import importlib
-from typing import Any, Dict, List
+from typing import Any
 
 import numpy as np
 import pytest
@@ -15,8 +15,18 @@ web_app = importlib.import_module("signbridge.web.app")
 
 CLASSES = ["HELLO", "WATER", "WANT1", "WANT2", "HELP", "DOCTOR", "APPLE", "ZEBRA", "THANKYOU", "YES"]
 # Fixed probability ranking returned by the fake model (sums to 1.0)
-RANKING = {"ZEBRA": 0.40, "WANT1": 0.20, "WANT2": 0.15, "HELLO": 0.10, "WATER": 0.05,
-           "HELP": 0.04, "DOCTOR": 0.03, "APPLE": 0.01, "THANKYOU": 0.01, "YES": 0.01}
+RANKING = {
+    "ZEBRA": 0.40,
+    "WANT1": 0.20,
+    "WANT2": 0.15,
+    "HELLO": 0.10,
+    "WATER": 0.05,
+    "HELP": 0.04,
+    "DOCTOR": 0.03,
+    "APPLE": 0.01,
+    "THANKYOU": 0.01,
+    "YES": 0.01,
+}
 
 
 class FakePredictor:
@@ -24,7 +34,7 @@ class FakePredictor:
     class_names = CLASSES
 
     def __init__(self):
-        self.calls: List[Dict[str, Any]] = []
+        self.calls: list[dict[str, Any]] = []
 
     def predict_sequence(self, sequence, is_normalized=False, top_k=5):
         self.calls.append({"shape": np.asarray(sequence).shape, "top_k": top_k})
@@ -225,3 +235,13 @@ def test_continuous_reset_accepts_a_session(client):
 
 def test_personalization_rejects_unsafe_user_id(client):
     assert client.get("/api/personalization/profile", params={"user_id": "../etc"}).status_code == 400
+
+
+def test_diagnostic_prediction_returns_filter_analysis(client):
+    resp = client.post(
+        "/api/diagnostic/predict",
+        json={"sequence": frames(), "mode": "sign_now", "window_number": 1},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "filter_analysis" in data["diagnostics"]

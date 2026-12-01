@@ -3,20 +3,19 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Dict, List
 
 
-def parse_eaf(path: Path) -> Dict:
+def parse_eaf(path: Path) -> dict:
     root = ET.parse(path).getroot()
-    slots: Dict[str, int] = {}
+    slots: dict[str, int] = {}
     for ts in root.findall(".//TIME_SLOT"):
         sid = ts.attrib.get("TIME_SLOT_ID", "")
         val = ts.attrib.get("TIME_VALUE")
         if sid and val is not None:
             slots[sid] = int(val)
 
-    ann_times: Dict[str, tuple] = {}
-    tier_items: Dict[str, List[Dict]] = {}
+    ann_times: dict[str, tuple] = {}
+    tier_items: dict[str, list[dict]] = {}
 
     for tier in root.findall(".//TIER"):
         tid = tier.attrib.get("TIER_ID", "")

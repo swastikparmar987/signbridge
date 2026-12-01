@@ -17,11 +17,11 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from signbridge.models.stgcn import STGCNArcFaceClassifier, build_hand_graph_adj, SINGLE_HAND_EDGES
+from signbridge.models.stgcn import SINGLE_HAND_EDGES, STGCNArcFaceClassifier, build_hand_graph_adj
 from signbridge.preprocessing.skeleton_augment import apply_skeleton_warp
 from signbridge.training.config import (
-    AugmentationConfig,
     FULL_OUTPUT_DIR,
+    AugmentationConfig,
     get_device,
     load_full_glosses,
     set_seed,
@@ -57,7 +57,7 @@ def run_sanity_checks(device: torch.device):
     print("1. Adjacency matrix shape (42, 42) and symmetry verified.")
 
     # 2. Graph Edges Verification
-    expected_num_edges = len(SINGLE_HAND_EDGES) * 2  # 20 per hand = 40 total directed pairs
+    len(SINGLE_HAND_EDGES) * 2  # 20 per hand = 40 total directed pairs
     edge_count = ((adj > 0).sum().item() - 42) // 2  # Subtract self-loops
     print(f"2. Graph topology verified: {len(SINGLE_HAND_EDGES)} edges per hand ({edge_count} undirected connections).")
 
@@ -180,12 +180,14 @@ def main():
         val_res = validate(model, val_loader, criterion, device)
         scheduler.step()
 
-        history.append({
-            "epoch": epoch,
-            **train_res,
-            **val_res,
-            "lr": optimizer.param_groups[0]["lr"],
-        })
+        history.append(
+            {
+                "epoch": epoch,
+                **train_res,
+                **val_res,
+                "lr": optimizer.param_groups[0]["lr"],
+            }
+        )
 
         print(
             f"Ep {epoch:02d}/12 | train acc {train_res['train_accuracy']:.2f}% | "
@@ -270,10 +272,18 @@ def main():
         json.dump(summary, f, indent=2)
 
     print("\n=== EXP12 FINAL RESULTS ===")
-    print(f"Test Top-1 Accuracy:  {evaluation['top1_accuracy']:.2f}% (EXP11: {exp11_top1:.2f}%, Diff: {diff_top1:+.2f} pp)")
-    print(f"Test Top-3 Accuracy:  {evaluation['top3_accuracy']:.2f}% (EXP11: {exp11_top3:.2f}%, Diff: {diff_top3:+.2f} pp)")
-    print(f"Test Top-5 Accuracy:  {evaluation['top5_accuracy']:.2f}% (EXP11: {exp11_top5:.2f}%, Diff: {diff_top5:+.2f} pp)")
-    print(f"Test Macro F1 Score:  {evaluation['macro_f1']:.2f}% (EXP11: {exp11_macro_f1:.2f}%, Diff: {diff_macro_f1:+.2f} pp)")
+    print(
+        f"Test Top-1 Accuracy:  {evaluation['top1_accuracy']:.2f}% (EXP11: {exp11_top1:.2f}%, Diff: {diff_top1:+.2f} pp)"
+    )
+    print(
+        f"Test Top-3 Accuracy:  {evaluation['top3_accuracy']:.2f}% (EXP11: {exp11_top3:.2f}%, Diff: {diff_top3:+.2f} pp)"
+    )
+    print(
+        f"Test Top-5 Accuracy:  {evaluation['top5_accuracy']:.2f}% (EXP11: {exp11_top5:.2f}%, Diff: {diff_top5:+.2f} pp)"
+    )
+    print(
+        f"Test Macro F1 Score:  {evaluation['macro_f1']:.2f}% (EXP11: {exp11_macro_f1:.2f}%, Diff: {diff_macro_f1:+.2f} pp)"
+    )
     print(f"Decision: {summary['decision']}")
 
 

@@ -16,16 +16,12 @@ Performs:
 import argparse
 import json
 import logging
-import os
 import random
-import re
 import subprocess
 import sys
-import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
-import cv2
 import numpy as np
 import pandas as pd
 import torch
@@ -35,9 +31,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from signbridge.inference.model import BiGRUAttentionPoolingClassifier, GRUClassifier
 from signbridge.preprocessing.landmarks import extract_hand_sequence
 from signbridge.preprocessing.normalize import normalize_sequence
-from signbridge.inference.model import GRUClassifier, BiGRUAttentionPoolingClassifier
 
 
 def setup_logger(log_file: Path) -> logging.Logger:
@@ -69,11 +65,11 @@ def clean_url(url: str) -> str:
 
 
 def select_pilot_samples(
-    matching_entries: List[Dict[str, Any]],
-    label_to_asl: Dict[int, str],
+    matching_entries: list[dict[str, Any]],
+    label_to_asl: dict[int, str],
     num_samples: int = 20,
     seed: int = 42,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Select num_samples with distinct classes and distinct signers."""
     random.seed(seed)
     shuffled = matching_entries.copy()
@@ -118,7 +114,7 @@ def download_and_clip(
     raw_dir: Path,
     logger: logging.Logger,
     timeout_sec: int = 45,
-) -> Tuple[str, str, Optional[str]]:
+) -> tuple[str, str, str | None]:
     """
     Download and trim clip.
     Returns (download_status, clip_status, failure_reason).
@@ -152,12 +148,21 @@ def download_and_clip(
             temp_file = matching_files[0]
             # Ensure proper container via fast ffmpeg remux
             cmd = [
-                "ffmpeg", "-y", "-i", str(temp_file),
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
-                "-c:a", "aac",
-                str(clip_output_path)
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(temp_file),
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-crf",
+                "22",
+                "-c:a",
+                "aac",
+                str(clip_output_path),
             ]
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
+            res = subprocess.run(cmd, capture_output=True, timeout=timeout_sec)
             temp_file.unlink(missing_ok=True)
             if res.returncode == 0 and clip_output_path.exists() and clip_output_path.stat().st_size > 1024:
                 return "success", "success", None
@@ -195,15 +200,25 @@ def download_and_clip(
         if raw_video_path.exists() and raw_video_path.stat().st_size > 1024:
             duration = max(0.5, end_time - start_time)
             cut_cmd = [
-                "ffmpeg", "-y",
-                "-ss", str(start_time),
-                "-t", str(duration),
-                "-i", str(raw_video_path),
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
-                "-c:a", "aac",
-                str(clip_output_path)
+                "ffmpeg",
+                "-y",
+                "-ss",
+                str(start_time),
+                "-t",
+                str(duration),
+                "-i",
+                str(raw_video_path),
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-crf",
+                "22",
+                "-c:a",
+                "aac",
+                str(clip_output_path),
             ]
-            res = subprocess.run(cut_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
+            res = subprocess.run(cut_cmd, capture_output=True, timeout=timeout_sec)
             if res.returncode == 0 and clip_output_path.exists() and clip_output_path.stat().st_size > 1024:
                 return "success", "success", None
             else:
@@ -251,7 +266,7 @@ def run_pilot():
         logger.error("Required overlap analysis files not found. Run scripts/analyze_msasl_overlap.py first.")
         sys.exit(1)
 
-    with open(matching_json_path, "r", encoding="utf-8") as f:
+    with open(matching_json_path, encoding="utf-8") as f:
         matching_train = json.load(f)
 
     overlap_df = pd.read_csv(overlap_csv_path)
@@ -292,7 +307,9 @@ def run_pilot():
         clip_filename = f"clip_{idx:02d}_{asl_cls}_label{lbl}_signer{sid}.mp4"
         clip_path = clips_dir / clip_filename
 
-        logger.info(f"[{idx:02d}/{len(pilot_samples):02d}] Downloading: '{asl_cls}' (MS-ASL: '{ms_cls}', label {lbl}, signer {sid})")
+        logger.info(
+            f"[{idx:02d}/{len(pilot_samples):02d}] Downloading: '{asl_cls}' (MS-ASL: '{ms_cls}', label {lbl}, signer {sid})"
+        )
         logger.info(f"     URL: {url} [{st:.2f}s -> {et:.2f}s]")
 
         dl_status, clip_status, fail_reason = download_and_clip(
@@ -304,21 +321,26 @@ def run_pilot():
             logger=logger,
         )
 
-        logger.info(f"     Status: Download={dl_status}, Clip={clip_status}" + (f" (Reason: {fail_reason})" if fail_reason else ""))
+        logger.info(
+            f"     Status: Download={dl_status}, Clip={clip_status}"
+            + (f" (Reason: {fail_reason})" if fail_reason else "")
+        )
 
-        download_records.append({
-            "msasl_class": ms_cls,
-            "asl_citizen_class": asl_cls,
-            "msasl_label": lbl,
-            "signer_id": sid,
-            "youtube_url": url,
-            "start_time": st,
-            "end_time": et,
-            "download_status": dl_status,
-            "clip_status": clip_status,
-            "clip_file": clip_filename if clip_status == "success" else "",
-            "failure_reason": fail_reason or "",
-        })
+        download_records.append(
+            {
+                "msasl_class": ms_cls,
+                "asl_citizen_class": asl_cls,
+                "msasl_label": lbl,
+                "signer_id": sid,
+                "youtube_url": url,
+                "start_time": st,
+                "end_time": et,
+                "download_status": dl_status,
+                "clip_status": clip_status,
+                "clip_file": clip_filename if clip_status == "success" else "",
+                "failure_reason": fail_reason or "",
+            }
+        )
 
     # Save download manifest
     download_df = pd.DataFrame(download_records)
@@ -335,19 +357,21 @@ def run_pilot():
         clip_file = dl_rec["clip_file"]
 
         if dl_rec["clip_status"] != "success" or not clip_file:
-            preprocessing_records.append({
-                "msasl_class": ms_cls,
-                "asl_citizen_class": asl_cls,
-                "msasl_label": lbl,
-                "signer_id": sid,
-                "clip_file": "",
-                "landmark_file": "",
-                "preprocessing_status": "skipped",
-                "detected_hand_frames": 0,
-                "final_landmark_shape": "",
-                "is_pipeline_compatible": False,
-                "failure_reason": f"Download/clipping skipped: {dl_rec['failure_reason']}",
-            })
+            preprocessing_records.append(
+                {
+                    "msasl_class": ms_cls,
+                    "asl_citizen_class": asl_cls,
+                    "msasl_label": lbl,
+                    "signer_id": sid,
+                    "clip_file": "",
+                    "landmark_file": "",
+                    "preprocessing_status": "skipped",
+                    "detected_hand_frames": 0,
+                    "final_landmark_shape": "",
+                    "is_pipeline_compatible": False,
+                    "failure_reason": f"Download/clipping skipped: {dl_rec['failure_reason']}",
+                }
+            )
             continue
 
         clip_path = clips_dir / clip_file
@@ -371,50 +395,52 @@ def run_pilot():
             np.save(landmark_path, features)
 
             # 5. Verify tensor contract & model compatibility
-            tensor_input = torch.from_numpy(features).unsqueeze(0) # [1, 32, 126]
+            tensor_input = torch.from_numpy(features).unsqueeze(0)  # [1, 32, 126]
             with torch.no_grad():
                 logits1 = gru_model(tensor_input)
                 logits2 = bigru_model(tensor_input)
 
-            compatible = (
-                features.shape == (32, 126)
-                and logits1.shape == (1, 2731)
-                and logits2.shape == (1, 2731)
-            )
+            compatible = features.shape == (32, 126) and logits1.shape == (1, 2731) and logits2.shape == (1, 2731)
 
             prep_status = "success" if detected_frames > 0 else "no_hands_detected"
 
-            logger.info(f"[{idx:02d}] Preprocessed '{clip_file}' -> Hand frames: {detected_frames}/32, Shape: {features.shape}, Pipeline Compatible: {compatible}")
+            logger.info(
+                f"[{idx:02d}] Preprocessed '{clip_file}' -> Hand frames: {detected_frames}/32, Shape: {features.shape}, Pipeline Compatible: {compatible}"
+            )
 
-            preprocessing_records.append({
-                "msasl_class": ms_cls,
-                "asl_citizen_class": asl_cls,
-                "msasl_label": lbl,
-                "signer_id": sid,
-                "clip_file": clip_file,
-                "landmark_file": landmark_filename,
-                "preprocessing_status": prep_status,
-                "detected_hand_frames": detected_frames,
-                "final_landmark_shape": str(features.shape),
-                "is_pipeline_compatible": compatible,
-                "failure_reason": "" if prep_status == "success" else "Low/zero hand detection in video frames",
-            })
+            preprocessing_records.append(
+                {
+                    "msasl_class": ms_cls,
+                    "asl_citizen_class": asl_cls,
+                    "msasl_label": lbl,
+                    "signer_id": sid,
+                    "clip_file": clip_file,
+                    "landmark_file": landmark_filename,
+                    "preprocessing_status": prep_status,
+                    "detected_hand_frames": detected_frames,
+                    "final_landmark_shape": str(features.shape),
+                    "is_pipeline_compatible": compatible,
+                    "failure_reason": "" if prep_status == "success" else "Low/zero hand detection in video frames",
+                }
+            )
 
         except Exception as e:
             logger.error(f"[{idx:02d}] Preprocessing failed for '{clip_file}': {e}")
-            preprocessing_records.append({
-                "msasl_class": ms_cls,
-                "asl_citizen_class": asl_cls,
-                "msasl_label": lbl,
-                "signer_id": sid,
-                "clip_file": clip_file,
-                "landmark_file": "",
-                "preprocessing_status": "error",
-                "detected_hand_frames": 0,
-                "final_landmark_shape": "",
-                "is_pipeline_compatible": False,
-                "failure_reason": str(e)[:200],
-            })
+            preprocessing_records.append(
+                {
+                    "msasl_class": ms_cls,
+                    "asl_citizen_class": asl_cls,
+                    "msasl_label": lbl,
+                    "signer_id": sid,
+                    "clip_file": clip_file,
+                    "landmark_file": "",
+                    "preprocessing_status": "error",
+                    "detected_hand_frames": 0,
+                    "final_landmark_shape": "",
+                    "is_pipeline_compatible": False,
+                    "failure_reason": str(e)[:200],
+                }
+            )
 
     # Save preprocessing manifest
     prep_df = pd.DataFrame(preprocessing_records)
@@ -431,21 +457,21 @@ def run_pilot():
 
     successful_prep = sum(1 for r in preprocessing_records if r["preprocessing_status"] == "success")
     detection_failures = sum(1 for r in preprocessing_records if r["preprocessing_status"] == "no_hands_detected")
-    prep_errors = sum(1 for r in preprocessing_records if r["preprocessing_status"] == "error")
+    sum(1 for r in preprocessing_records if r["preprocessing_status"] == "error")
     compatible_count = sum(1 for r in preprocessing_records if r["is_pipeline_compatible"])
 
     logger.info("\n==================================================================")
     logger.info("MS-ASL Pilot Evaluation Summary")
     logger.info("==================================================================")
     logger.info(f"1. Videos targeted:                {total_samples}")
-    logger.info(f"2. Videos successfully downloaded: {successful_dl} ({successful_dl/total_samples*100:.1f}%)")
-    logger.info(f"3. Videos unavailable / deleted:   {unavailable_dl} ({unavailable_dl/total_samples*100:.1f}%)")
-    logger.info(f"4. Download errors:                {error_dl} ({error_dl/total_samples*100:.1f}%)")
-    logger.info(f"5. Videos successfully clipped:    {clipped} ({clipped/total_samples*100:.1f}%)")
-    logger.info(f"6. Videos successfully processed:  {successful_prep} ({successful_prep/total_samples*100:.1f}%)")
+    logger.info(f"2. Videos successfully downloaded: {successful_dl} ({successful_dl / total_samples * 100:.1f}%)")
+    logger.info(f"3. Videos unavailable / deleted:   {unavailable_dl} ({unavailable_dl / total_samples * 100:.1f}%)")
+    logger.info(f"4. Download errors:                {error_dl} ({error_dl / total_samples * 100:.1f}%)")
+    logger.info(f"5. Videos successfully clipped:    {clipped} ({clipped / total_samples * 100:.1f}%)")
+    logger.info(f"6. Videos successfully processed:  {successful_prep} ({successful_prep / total_samples * 100:.1f}%)")
     logger.info(f"7. MediaPipe detection failures:   {detection_failures}")
     logger.info(f"8. Pipeline compatible tensors:    {compatible_count} / {clipped}")
-    logger.info(f"9. All successful tensors shape:   (32, 126) float32")
+    logger.info("9. All successful tensors shape:   (32, 126) float32")
     logger.info("==================================================================\n")
 
 

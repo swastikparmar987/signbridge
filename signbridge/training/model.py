@@ -1,12 +1,12 @@
 from pathlib import Path
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Any
+
 import torch
 import torch.nn as nn
 
 from signbridge.inference.model import (
-    GRUClassifier,
     BiGRUAttentionPoolingClassifier,
-    get_default_device,
+    GRUClassifier,
 )
 
 
@@ -55,12 +55,12 @@ def create_bigru_attention_model(
 def create_pretrained_model(
     checkpoint_path: Path | str,
     num_classes: int = 50,
-    device: Optional[torch.device] = None,
-) -> Tuple[GRUClassifier, Dict[str, Any]]:
+    device: torch.device | None = None,
+) -> tuple[GRUClassifier, dict[str, Any]]:
     """
     Load pretrained 2731-class SignBridge model and transfer its GRU backbone weights.
     Replaces the 2731-class classifier head with a fresh 50-class head.
-    
+
     Used for Experiment 2 (Transfer Learning) and Experiment 3 (Augmented Transfer Learning).
     """
     checkpoint_path = Path(checkpoint_path)
@@ -92,7 +92,7 @@ def create_pretrained_model(
             gru_state_dict[k] = v
 
     missing_keys, unexpected_keys = model.load_state_dict(gru_state_dict, strict=False)
-    
+
     # Initialize the new classifier layer with Xavier uniform
     nn.init.xavier_uniform_(model.classifier.weight)
     nn.init.zeros_(model.classifier.bias)
@@ -113,8 +113,8 @@ def create_pretrained_model(
 
 def load_full_pretrained_model(
     checkpoint_path: Path | str,
-    device: Optional[torch.device] = None,
-) -> Tuple[GRUClassifier, List[str], Dict[str, Any]]:
+    device: torch.device | None = None,
+) -> tuple[GRUClassifier, list[str], dict[str, Any]]:
     """
     Load the complete 2,731-class pretrained SignBridge model for end-to-end fine-tuning.
     Preserves all backbone and classifier weights.
@@ -155,7 +155,6 @@ def load_full_pretrained_model(
     return model, class_names, meta
 
 
-
 def freeze_gru(model: GRUClassifier) -> None:
     """Freeze all GRU parameters, leaving only the classifier head trainable."""
     for param in model.gru.parameters():
@@ -170,9 +169,9 @@ def unfreeze_gru(model: GRUClassifier) -> None:
 
 def save_checkpoint(
     model: nn.Module,
-    class_names: List[str],
+    class_names: list[str],
     save_path: Path | str,
-    metadata: Optional[Dict[str, Any]] = None,
+    metadata: dict[str, Any] | None = None,
 ) -> None:
     """
     Save model checkpoint with full metadata compatible with SignBridgePredictor.
@@ -193,4 +192,3 @@ def save_checkpoint(
     }
 
     torch.save(checkpoint, save_path)
-

@@ -15,7 +15,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Dict, Any, List
+from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -25,18 +25,17 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
-from signbridge.inference.model import BiGRUAttentionPoolingClassifier, get_default_device
+from signbridge.inference.model import BiGRUAttentionPoolingClassifier
 from signbridge.training.config import (
-    AugmentationConfig,
     FULL_OUTPUT_DIR,
-    load_full_glosses,
-    set_seed,
+    AugmentationConfig,
     get_device,
+    set_seed,
 )
 from signbridge.training.dataset import create_full_dataloaders
-from signbridge.training.model import save_checkpoint
-from signbridge.training.metrics import compute_topk_accuracies, compute_comprehensive_metrics
 from signbridge.training.evaluate import evaluate_full_model
+from signbridge.training.metrics import compute_topk_accuracies
+from signbridge.training.model import save_checkpoint
 
 
 def train_one_epoch(
@@ -46,7 +45,7 @@ def train_one_epoch(
     optimizer: torch.optim.Optimizer,
     device: torch.device,
     grad_clip: float = 1.0,
-) -> Dict[str, float]:
+) -> dict[str, float]:
     model.train()
     total_loss = 0.0
     correct = 0
@@ -85,7 +84,7 @@ def validate(
     dataloader: DataLoader,
     criterion: nn.Module,
     device: torch.device,
-) -> Dict[str, float]:
+) -> dict[str, float]:
     model.eval()
     total_loss = 0.0
     all_logits = []
@@ -156,7 +155,9 @@ def main():
         augmentation_config=aug_config,
         seed=seed,
     )
-    print(f"Dataset Split:       Train={len(train_loader.dataset)}, Val={len(val_loader.dataset)}, Test={len(test_loader.dataset)} samples across {len(class_names)} classes")
+    print(
+        f"Dataset Split:       Train={len(train_loader.dataset)}, Val={len(val_loader.dataset)}, Test={len(test_loader.dataset)} samples across {len(class_names)} classes"
+    )
 
     # 2. Build BiGRUAttentionPoolingClassifier
     model = BiGRUAttentionPoolingClassifier(
@@ -169,10 +170,10 @@ def main():
     ).to(device)
 
     total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    print(f"Model Architecture:  BiGRUAttentionPoolingClassifier")
+    print("Model Architecture:  BiGRUAttentionPoolingClassifier")
     print(f"Total Parameters:    {total_params:,} (6.04M params)")
     print(f"Fused Dimension:     {model.fused_dim} (512 Attn + 512 Mean + 512 Max)")
-    print(f"Regularization:      LayerNorm(1536) -> Dropout(0.3) -> Weight Decay 1e-4")
+    print("Regularization:      LayerNorm(1536) -> Dropout(0.3) -> Weight Decay 1e-4")
     print(f"Optimizer:           Adam (lr={learning_rate:.1e}, weight_decay={weight_decay:.1e})")
     print("=" * 80)
 
@@ -197,7 +198,7 @@ def main():
         min_lr=1e-5,
     )
 
-    history: List[Dict[str, Any]] = []
+    history: list[dict[str, Any]] = []
     best_val_top1 = -1.0
     best_epoch = -1
     epochs_no_improve = 0
@@ -210,9 +211,7 @@ def main():
         t0 = time.time()
         current_lr = optimizer.param_groups[0]["lr"]
 
-        train_metrics = train_one_epoch(
-            model, train_loader, criterion, optimizer, device, grad_clip
-        )
+        train_metrics = train_one_epoch(model, train_loader, criterion, optimizer, device, grad_clip)
         val_metrics = validate(model, val_loader, criterion, device)
         scheduler.step(val_metrics["val_top1"])
         elapsed = time.time() - t0
@@ -320,7 +319,7 @@ def main():
 
     # 3. Final Evaluation on Untouched Test Split (32,941 samples)
     print("\n" + "=" * 80)
-    print(f"🧪 EVALUATING BEST CHECKPOINT ON UNTOUCHED TEST SET (32,941 SAMPLES)...")
+    print("🧪 EVALUATING BEST CHECKPOINT ON UNTOUCHED TEST SET (32,941 SAMPLES)...")
     print(f"   Checkpoint: {best_checkpoint_path}")
     print("=" * 80)
 
@@ -363,24 +362,42 @@ def main():
     new_top3 = eval_result["top3_accuracy"]
     new_top5 = eval_result["top5_accuracy"]
 
-    d_base_top1 = new_top1 - base_top1
-    d_base_top5 = new_top5 - base_top5
+    new_top1 - base_top1
+    new_top5 - base_top5
     d_exp1_top1 = new_top1 - exp1_top1
     d_exp1_top5 = new_top5 - exp1_top5
 
     print("\n" + "=" * 80)
     print("📊 FINAL BENCHMARK COMPARISON REPORT")
     print("=" * 80)
-    print(f"{'Metric':<25} | {'Baseline':<12} | {'Exp 1 (Fine-Tune)':<18} | {'Exp 2 (BiGRU-Attn)':<18} | {'vs Exp 1 Delta':<15}")
+    print(
+        f"{'Metric':<25} | {'Baseline':<12} | {'Exp 1 (Fine-Tune)':<18} | {'Exp 2 (BiGRU-Attn)':<18} | {'vs Exp 1 Delta':<15}"
+    )
     print("-" * 95)
-    print(f"{'Architecture':<25} | {'Uni-GRU (1.39M)':<12} | {'Uni-GRU (1.39M)':<18} | {'BiGRU-Attn (6.04M)':<18} | {'+4.65M params'}")
-    print(f"{'Test Top-1 Accuracy':<25} | {base_top1:6.2f}%      | {exp1_top1:6.2f}%           | {new_top1:6.2f}%           | {'+' if d_exp1_top1 >= 0 else ''}{d_exp1_top1:+.2f}%")
-    print(f"{'Test Top-3 Accuracy':<25} | {'—':<12} | {exp1_top3:6.2f}%           | {new_top3:6.2f}%           | {'+' if new_top3 - exp1_top3 >= 0 else ''}{new_top3 - exp1_top3:+.2f}%")
-    print(f"{'Test Top-5 Accuracy':<25} | {base_top5:6.2f}%      | {exp1_top5:6.2f}%           | {new_top5:6.2f}%           | {'+' if d_exp1_top5 >= 0 else ''}{d_exp1_top5:+.2f}%")
-    print(f"{'Test Macro F1':<25} | {'—':<12} | {36.36:6.2f}%           | {eval_result['macro_f1']:6.2f}%           | {'+' if eval_result['macro_f1'] - 36.36 >= 0 else ''}{eval_result['macro_f1'] - 36.36:+.2f}%")
-    print(f"{'Test Weighted F1':<25} | {'—':<12} | {36.44:6.2f}%           | {eval_result['weighted_f1']:6.2f}%           | {'+' if eval_result['weighted_f1'] - 36.44 >= 0 else ''}{eval_result['weighted_f1'] - 36.44:+.2f}%")
-    print(f"{'Best Val Top-1':<25} | {45.38:6.2f}%      | {47.16:6.2f}%           | {best_val_top1:6.2f}%           | {'+' if best_val_top1 - 47.16 >= 0 else ''}{best_val_top1 - 47.16:+.2f}%")
-    print(f"{'Training Duration':<25} | {'—':<12} | {'40.6 min':<18} | {f'{total_train_duration/60:.1f} min':<18} | {'—'}")
+    print(
+        f"{'Architecture':<25} | {'Uni-GRU (1.39M)':<12} | {'Uni-GRU (1.39M)':<18} | {'BiGRU-Attn (6.04M)':<18} | {'+4.65M params'}"
+    )
+    print(
+        f"{'Test Top-1 Accuracy':<25} | {base_top1:6.2f}%      | {exp1_top1:6.2f}%           | {new_top1:6.2f}%           | {'+' if d_exp1_top1 >= 0 else ''}{d_exp1_top1:+.2f}%"
+    )
+    print(
+        f"{'Test Top-3 Accuracy':<25} | {'—':<12} | {exp1_top3:6.2f}%           | {new_top3:6.2f}%           | {'+' if new_top3 - exp1_top3 >= 0 else ''}{new_top3 - exp1_top3:+.2f}%"
+    )
+    print(
+        f"{'Test Top-5 Accuracy':<25} | {base_top5:6.2f}%      | {exp1_top5:6.2f}%           | {new_top5:6.2f}%           | {'+' if d_exp1_top5 >= 0 else ''}{d_exp1_top5:+.2f}%"
+    )
+    print(
+        f"{'Test Macro F1':<25} | {'—':<12} | {36.36:6.2f}%           | {eval_result['macro_f1']:6.2f}%           | {'+' if eval_result['macro_f1'] - 36.36 >= 0 else ''}{eval_result['macro_f1'] - 36.36:+.2f}%"
+    )
+    print(
+        f"{'Test Weighted F1':<25} | {'—':<12} | {36.44:6.2f}%           | {eval_result['weighted_f1']:6.2f}%           | {'+' if eval_result['weighted_f1'] - 36.44 >= 0 else ''}{eval_result['weighted_f1'] - 36.44:+.2f}%"
+    )
+    print(
+        f"{'Best Val Top-1':<25} | {45.38:6.2f}%      | {47.16:6.2f}%           | {best_val_top1:6.2f}%           | {'+' if best_val_top1 - 47.16 >= 0 else ''}{best_val_top1 - 47.16:+.2f}%"
+    )
+    print(
+        f"{'Training Duration':<25} | {'—':<12} | {'40.6 min':<18} | {f'{total_train_duration / 60:.1f} min':<18} | {'—'}"
+    )
     print("=" * 80)
 
 

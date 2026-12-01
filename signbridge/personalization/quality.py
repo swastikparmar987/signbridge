@@ -1,6 +1,6 @@
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Any
+
 import numpy as np
-from datetime import datetime, timezone
 
 
 class SampleQualityChecker:
@@ -14,7 +14,7 @@ class SampleQualityChecker:
         num_frames: int = 32,
         num_landmarks: int = 42,
         num_coords: int = 3,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         if sequence is None:
             return {
                 "valid": False,
@@ -62,7 +62,7 @@ class SampleQualityChecker:
             return {
                 "valid": False,
                 "score": 15.0,
-                "feedback": f"Too many empty frames ({zero_frame_ratio*100:.0f}%). Hold your hands steady in view.",
+                "feedback": f"Too many empty frames ({zero_frame_ratio * 100:.0f}%). Hold your hands steady in view.",
             }
 
         frame_norms = np.linalg.norm(flat, axis=1)

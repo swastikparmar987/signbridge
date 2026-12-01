@@ -1,46 +1,48 @@
+import csv
+import json
+import logging
 import os
 import platform
 import random
+import re
 import shutil
 import subprocess
 import tempfile
-import json
-import logging
-from datetime import datetime, timezone
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import List, Dict, Any, Literal, Optional, Union
+from typing import Any, Literal
 
-logger = logging.getLogger(__name__)
-
-import csv
 import numpy as np
-import re
-from fastapi import FastAPI, File, UploadFile, HTTPException, Query, Form
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from signbridge.continuous.session import ContinuousCSLRSessionManager
+from signbridge.inference.onnx_predictor import KinematicEnsembleONNXPredictor
+from signbridge.inference.vocabulary import class_names_of, conversation_glosses, demo_glosses, restrict_prediction
+from signbridge.language.asl_grammar import asl_rules_to_english
+from signbridge.language.groq_service import GroqLanguageService
+from signbridge.language.qwen_service import QwenLanguageService
+from signbridge.personalization.manager import PersonalizationManager
+from signbridge.personalization.router import PersonalizationRouter
+from signbridge.tts.service import KokoroTTSService
+from signbridge.web.security import DEFAULT_RATE_LIMITS, SecurityMiddleware, SlidingWindowRateLimiter
+
 try:
     import torch as _torch  # noqa: F401
+
     from signbridge.inference.predictor import EnsemblePredictor, SignBridgePredictor
+
     _TORCH_AVAILABLE = True
 except ImportError:
     EnsemblePredictor = Any  # type: ignore[misc,assignment]
     SignBridgePredictor = Any  # type: ignore[misc,assignment]
     _TORCH_AVAILABLE = False
 
-from signbridge.inference.onnx_predictor import KinematicEnsembleONNXPredictor
-from signbridge.inference.vocabulary import class_names_of, conversation_glosses, demo_glosses, restrict_prediction
-from signbridge.continuous.session import ContinuousCSLRSessionManager
-from signbridge.personalization.manager import PersonalizationManager
-from signbridge.personalization.router import PersonalizationRouter
-from signbridge.language.qwen_service import QwenLanguageService
-from signbridge.language.groq_service import GroqLanguageService
-from signbridge.language.asl_grammar import asl_rules_to_english
-from signbridge.tts.service import KokoroTTSService
-from signbridge.web.security import DEFAULT_RATE_LIMITS, SecurityMiddleware, SlidingWindowRateLimiter
+logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 PRODUCTION_CHECKPOINT = PROJECT_ROOT / "trained_models" / "production" / "best_model.pth"
@@ -56,6 +58,7 @@ VIDEOS_DIR = PROJECT_ROOT / "dataset" / "ASL_Citizen" / "videos"
 SPLITS_DIR = PROJECT_ROOT / "dataset" / "ASL_Citizen" / "splits"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
@@ -78,7 +81,7 @@ DEFAULT_CORS_ORIGINS = (
 )
 
 
-def _cors_origins() -> List[str]:
+def _cors_origins() -> list[str]:
     """Allowed browser origins; override with a comma-separated SIGNBRIDGE_CORS_ORIGINS."""
     raw = os.environ.get("SIGNBRIDGE_CORS_ORIGINS", "")
     origins = [o.strip() for o in raw.split(",") if o.strip()]
@@ -106,6 +109,7 @@ def _internal_error(context: str, exc: Exception) -> HTTPException:
     logger.exception("%s failed: %s", context, exc)
     return HTTPException(status_code=500, detail=f"{context} failed. Please try again.")
 
+
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
 ASSETS_DIR = STATIC_DIR / "assets"
@@ -113,13 +117,11 @@ ASSETS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.mount("/assets", StaticFiles(directory=str(ASSETS_DIR)), name="assets")
 
-_predictors: Dict[str, Any] = {}
-_gloss_to_videos: Dict[str, List[str]] = {}
+_predictors: dict[str, Any] = {}
+_gloss_to_videos: dict[str, list[str]] = {}
 _demo_ready_glosses: set = set()
 _elite_glosses: set = set()
-_personalization_manager = PersonalizationManager(
-    data_dir=PROJECT_ROOT / "data" / "personalization"
-)
+_personalization_manager = PersonalizationManager(data_dir=PROJECT_ROOT / "data" / "personalization")
 _personalization_manager.set_config(_personalization_manager.config)
 _personalization_router = PersonalizationRouter(_personalization_manager)
 
@@ -153,7 +155,7 @@ def _onnx_ensemble_available() -> bool:
     return any((d / fn).exists() for d in onnx_dirs for fn in names)
 
 
-def _load_onnx_ensemble() -> Optional[KinematicEnsembleONNXPredictor]:
+def _load_onnx_ensemble() -> KinematicEnsembleONNXPredictor | None:
     onnx_dir = ENSEMBLE_CONFIG_PATH.parent
     names = ("exp16.onnx", "exp17.onnx", "exp16.int8.onnx", "exp17.int8.onnx")
     if not any((onnx_dir / fn).exists() for fn in names):
@@ -212,9 +214,7 @@ def get_predictor(model_variant: str = "production_exp13") -> Any:
                 raise
 
     if not _TORCH_AVAILABLE:
-        raise RuntimeError(
-            "PyTorch is not installed and Ensemble V2 ONNX weights could not be loaded."
-        )
+        raise RuntimeError("PyTorch is not installed and Ensemble V2 ONNX weights could not be loaded.")
 
     # Route production_exp13 / production_v2 through promoted ensemble_v2 when ready
     if model_variant in ("production_exp13", "production_v2") and ENSEMBLE_CONFIG_PATH.exists():
@@ -237,10 +237,10 @@ def get_predictor(model_variant: str = "production_exp13") -> Any:
     return _predictors[model_variant]
 
 
-def _read_csv_col(path: Path, col: str) -> List[str]:
+def _read_csv_col(path: Path, col: str) -> list[str]:
     if not path.exists():
         return []
-    with open(path, "r", encoding="utf-8-sig", newline="") as f:
+    with open(path, encoding="utf-8-sig", newline="") as f:
         return [str(row[col]).strip() for row in csv.DictReader(f) if row.get(col)]
 
 
@@ -253,14 +253,16 @@ def init_dataset_mappings():
         csv_path = SPLITS_DIR / split
         if not csv_path.exists():
             continue
-        with open(csv_path, "r", encoding="utf-8-sig", newline="") as f:
+        with open(csv_path, encoding="utf-8-sig", newline="") as f:
             for row in csv.DictReader(f):
                 g = (row.get("Gloss") or "").strip().upper()
                 vf = (row.get("Video file") or "").strip()
                 if g and vf:
                     _gloss_to_videos.setdefault(g, []).append(vf)
 
-    _demo_ready_glosses = {g.upper() for g in _read_csv_col(PROJECT_ROOT / "signbridge_final_demo_glosses.csv", "Gloss")}
+    _demo_ready_glosses = {
+        g.upper() for g in _read_csv_col(PROJECT_ROOT / "signbridge_final_demo_glosses.csv", "Gloss")
+    }
     _elite_glosses = {g.upper() for g in _read_csv_col(PROJECT_ROOT / "signbridge_elite_glosses.csv", "Gloss")}
 
 
@@ -278,12 +280,13 @@ def _warm_up() -> None:
 # Pydantic Schemas
 # -------------------------------------------------------------------
 
+
 class SequenceRequest(BaseModel):
-    sequence: List[List[List[float]]] = Field(..., max_length=MAX_SEQUENCE_FRAMES, description="Shape (T, 42, 3)")
-    top_k: Optional[int] = Field(default=5, ge=1, le=20)
-    mode: Optional[str] = Field(default=None, description="Capture mode for diagnostics")
-    window_number: Optional[int] = Field(default=None, ge=1)
-    hand_stats: Dict[str, Any] = Field(default_factory=dict)
+    sequence: list[list[list[float]]] = Field(..., max_length=MAX_SEQUENCE_FRAMES, description="Shape (T, 42, 3)")
+    top_k: int | None = Field(default=5, ge=1, le=20)
+    mode: str | None = Field(default=None, description="Capture mode for diagnostics")
+    window_number: int | None = Field(default=None, ge=1)
+    hand_stats: dict[str, Any] = Field(default_factory=dict)
     diagnostic: bool = False
     model_variant: str = "production_exp7"
     user_id: str = "default"
@@ -292,11 +295,11 @@ class SequenceRequest(BaseModel):
 
 
 class FlatSequenceRequest(BaseModel):
-    sequence: List[List[float]] = Field(..., max_length=MAX_SEQUENCE_FRAMES, description="Shape (T, 126)")
-    top_k: Optional[int] = Field(default=5, ge=1, le=20)
-    mode: Optional[str] = Field(default=None, description="Capture mode for diagnostics")
-    window_number: Optional[int] = Field(default=None, ge=1)
-    hand_stats: Dict[str, Any] = Field(default_factory=dict)
+    sequence: list[list[float]] = Field(..., max_length=MAX_SEQUENCE_FRAMES, description="Shape (T, 126)")
+    top_k: int | None = Field(default=5, ge=1, le=20)
+    mode: str | None = Field(default=None, description="Capture mode for diagnostics")
+    window_number: int | None = Field(default=None, ge=1)
+    hand_stats: dict[str, Any] = Field(default_factory=dict)
     diagnostic: bool = False
     model_variant: str = "production_exp7"
     user_id: str = "default"
@@ -305,13 +308,17 @@ class FlatSequenceRequest(BaseModel):
 
 
 class FingerspellingRequest(BaseModel):
-    sequence: List[Any] = Field(..., max_length=MAX_SEQUENCE_FRAMES, description="List of frames containing landmarks: (T, 92, 3), (T, 276), (T, 42, 3), or frame dicts")
-    min_char_prob: Optional[float] = Field(default=0.25, ge=0.0, le=1.0)
-    target_len: Optional[int] = Field(default=64, ge=16, le=384)
+    sequence: list[Any] = Field(
+        ...,
+        max_length=MAX_SEQUENCE_FRAMES,
+        description="List of frames containing landmarks: (T, 92, 3), (T, 276), (T, 42, 3), or frame dicts",
+    )
+    min_char_prob: float | None = Field(default=0.25, ge=0.0, le=1.0)
+    target_len: int | None = Field(default=64, ge=16, le=384)
 
 
 class PersonalizationSampleRequest(BaseModel):
-    sequence: List[List[List[float]]] = Field(..., max_length=64, description="Shape (32, 42, 3)")
+    sequence: list[list[list[float]]] = Field(..., max_length=64, description="Shape (32, 42, 3)")
     gloss: str = Field(..., min_length=1, max_length=100)
     user_id: str = Field(default="default", min_length=1, max_length=64)
     model_variant: str = "production_exp13"
@@ -328,11 +335,11 @@ def _safe_user_id(user_id: str) -> str:
 
 
 def _personalized_result(
-    result: Dict[str, Any],
+    result: dict[str, Any],
     user_id: str,
     enabled: bool,
-    sequence_np: Optional[Any] = None,
-) -> Dict[str, Any]:
+    sequence_np: Any | None = None,
+) -> dict[str, Any]:
     uid = _safe_user_id(user_id)
     if not enabled:
         return _personalization_router._no_personalization(result.get("top_k", []))
@@ -361,18 +368,15 @@ def _personalized_result(
 
 
 def _apply_personalization_override(
-    result: Dict[str, Any],
+    result: dict[str, Any],
     sequence_np: Any,
     user_id: str,
     enabled: bool,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     pers = _personalized_result(result, user_id, enabled, sequence_np=sequence_np)
     result["personalization"] = pers
     result["is_custom_sign"] = False
-    has_motion = (
-        int(result.get("active_frames", 0)) >= 6
-        and float(result.get("motion_score", 0.0)) >= 0.008
-    )
+    has_motion = int(result.get("active_frames", 0)) >= 6 and float(result.get("motion_score", 0.0)) >= 0.008
     can_override = (
         bool(pers.get("matched"))
         and bool(pers.get("override_gloss"))
@@ -381,7 +385,9 @@ def _apply_personalization_override(
     if can_override:
         ov_g = str(pers["override_gloss"])
         ov_c = float(pers.get("confidence", result.get("confidence", 0.0)))
-        merged_conf = round(max(float(result.get("confidence", 0.0)) if not result.get("is_no_sign", False) else 0.0, ov_c), 2)
+        merged_conf = round(
+            max(float(result.get("confidence", 0.0)) if not result.get("is_no_sign", False) else 0.0, ov_c), 2
+        )
         result["predicted_gloss"] = ov_g
         result["gloss"] = ov_g
         result["confidence"] = merged_conf
@@ -397,21 +403,22 @@ def _apply_personalization_override(
 # Core Web & API Endpoints
 # -------------------------------------------------------------------
 
+
 @app.get("/", response_class=HTMLResponse)
 async def serve_index():
     index_path = TEMPLATES_DIR / "index.html"
     if not index_path.exists():
         return HTMLResponse("<h1>SignBridge API Running</h1>")
-    with open(index_path, "r", encoding="utf-8") as f:
+    with open(index_path, encoding="utf-8") as f:
         content = f.read()
     return HTMLResponse(content=content)
 
 
-_cached_hardware_device: Optional[str] = None
+_cached_hardware_device: str | None = None
 _hardware_checked: bool = False
 
 
-def _detect_hardware_device() -> Optional[str]:
+def _detect_hardware_device() -> str | None:
     """Read local hardware compute/chip identifier without inventing values."""
     global _cached_hardware_device, _hardware_checked
     if _hardware_checked:
@@ -436,13 +443,13 @@ def _detect_hardware_device() -> Optional[str]:
     return _cached_hardware_device
 
 
-def _load_evaluation_metrics() -> Dict[str, Any]:
+def _load_evaluation_metrics() -> dict[str, Any]:
     """Load verified held-out evaluation metrics from saved experiment artifacts."""
-    metrics: Dict[str, Any] = {}
+    metrics: dict[str, Any] = {}
     exp13_eval_path = EXP13_CHECKPOINT.parent / "eval_results.json"
     if exp13_eval_path.exists():
         try:
-            with open(exp13_eval_path, "r", encoding="utf-8") as f:
+            with open(exp13_eval_path, encoding="utf-8") as f:
                 exp13_data = json.load(f)
             metrics["exp13"] = {
                 "experiment": exp13_data.get("experiment", "exp13_arcface035_skeletonwarp"),
@@ -456,13 +463,17 @@ def _load_evaluation_metrics() -> Dict[str, Any]:
     prod_meta_path = PRODUCTION_CHECKPOINT.parent / "model_metadata.json"
     if prod_meta_path.exists():
         try:
-            with open(prod_meta_path, "r", encoding="utf-8") as f:
+            with open(prod_meta_path, encoding="utf-8") as f:
                 prod_meta = json.load(f)
             test_m = prod_meta.get("test_metrics", {})
             metrics["production"] = {
                 "experiment": prod_meta.get("source_experiment", "production"),
-                "top1_accuracy": round(float(test_m["test_top1_accuracy"]), 2) if "test_top1_accuracy" in test_m else None,
-                "top5_accuracy": round(float(test_m["test_top5_accuracy"]), 2) if "test_top5_accuracy" in test_m else None,
+                "top1_accuracy": round(float(test_m["test_top1_accuracy"]), 2)
+                if "test_top1_accuracy" in test_m
+                else None,
+                "top5_accuracy": round(float(test_m["test_top5_accuracy"]), 2)
+                if "test_top5_accuracy" in test_m
+                else None,
             }
         except Exception:
             pass
@@ -515,6 +526,7 @@ async def health_check():
 # Learn & Practice Endpoints
 # -------------------------------------------------------------------
 
+
 @app.get("/api/classes")
 async def get_all_classes():
     """Return complete list of supported ASL gloss classes."""
@@ -522,10 +534,10 @@ async def get_all_classes():
     return {"count": len(predictor.class_names), "classes": predictor.class_names}
 
 
-_dictionary_cache: Optional[Dict[str, Any]] = None
+_dictionary_cache: dict[str, Any] | None = None
 
 
-def _get_dictionary_cache() -> Optional[Dict[str, Any]]:
+def _get_dictionary_cache() -> dict[str, Any] | None:
     """Lazily load precomputed 2,731-gloss 3D hand exemplar cache."""
     global _dictionary_cache
     if _dictionary_cache is not None:
@@ -565,9 +577,9 @@ async def demo_vocabulary_endpoint():
 
 @app.get("/api/vocabulary")
 async def get_vocabulary(
-    q: Optional[str] = Query(None, description="Search query string"),
+    q: str | None = Query(None, description="Search query string"),
     limit: int = Query(60, ge=1, le=10000),
-    category: Optional[str] = Query(None, description="Filter by category (elite, demo, one_hand, two_hand, all)"),
+    category: str | None = Query(None, description="Filter by category (elite, demo, one_hand, two_hand, all)"),
 ):
     """Browse or search supported sign vocabulary."""
     predictor = get_predictor("production_exp13")
@@ -605,14 +617,16 @@ async def get_vocabulary(
             two_hand = bool(dict_cache["two_hand"][ci])
             handshape = str(dict_cache["handshapes"][ci])
 
-        items.append({
-            "gloss": g,
-            "video_count": video_count,
-            "has_demonstration": video_count > 0,
-            "tier": tier,
-            "two_hand": two_hand,
-            "handshape": handshape,
-        })
+        items.append(
+            {
+                "gloss": g,
+                "video_count": video_count,
+                "has_demonstration": video_count > 0,
+                "tier": tier,
+                "two_hand": two_hand,
+                "handshape": handshape,
+            }
+        )
 
     return {
         "total_matches": len(glosses),
@@ -710,8 +724,9 @@ async def get_dictionary_sign(gloss: str):
 # Prediction Endpoints
 # -------------------------------------------------------------------
 
+
 @app.post("/api/predict/sequence")
-async def predict_sequence_endpoint(request: Union[SequenceRequest, FlatSequenceRequest]):
+async def predict_sequence_endpoint(request: SequenceRequest | FlatSequenceRequest):
     """
     Run inference on live camera landmark sequence.
     Sequence is validated, normalized via official normalize_sequence(), and classified.
@@ -732,14 +747,11 @@ async def predict_sequence_endpoint(request: Union[SequenceRequest, FlatSequence
 
         if sequence_np.shape[1:] != (42, 3):
             raise HTTPException(
-                status_code=400,
-                detail=f"Expected shape (T, 42, 3) or (T, 126), got {sequence_np.shape}"
+                status_code=400, detail=f"Expected shape (T, 42, 3) or (T, 126), got {sequence_np.shape}"
             )
 
         result = _predict_with_vocabulary(predictor, sequence_np, top_k, request.vocabulary)
-        _apply_personalization_override(
-            result, sequence_np, request.user_id, request.personalization_enabled
-        )
+        _apply_personalization_override(result, sequence_np, request.user_id, request.personalization_enabled)
         if request.diagnostic:
             result["diagnostics"] = build_prediction_diagnostics(
                 sequence_np,
@@ -754,13 +766,15 @@ async def predict_sequence_endpoint(request: Union[SequenceRequest, FlatSequence
     except HTTPException:
         raise
     except Exception as e:
-        raise _internal_error("Sequence prediction", e)
+        raise _internal_error("Sequence prediction", e) from e
 
 
 class ContinuousStreamRequest(BaseModel):
     session_id: str = Field(default="default", min_length=1, max_length=64)
-    frames: List[List[List[float]]] = Field(..., max_length=MAX_SEQUENCE_FRAMES, description="Batch of incremental (42, 3) landmark frames")
-    timestamps_ms: Optional[List[float]] = Field(default=None, max_length=MAX_SEQUENCE_FRAMES)
+    frames: list[list[list[float]]] = Field(
+        ..., max_length=MAX_SEQUENCE_FRAMES, description="Batch of incremental (42, 3) landmark frames"
+    )
+    timestamps_ms: list[float] | None = Field(default=None, max_length=MAX_SEQUENCE_FRAMES)
     model_variant: str = "production_exp13"
     user_id: str = "default"
     personalization_enabled: bool = False
@@ -785,10 +799,10 @@ class ContinuousResetRequest(BaseModel):
 
 
 def _translate_gloss_sequence(
-    glosses: List[str],
-    hypotheses: Optional[List[List[Dict[str, Any]]]] = None,
-    non_manual: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    glosses: list[str],
+    hypotheses: list[list[dict[str, Any]]] | None = None,
+    non_manual: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     cleaned = [g.strip().upper().rstrip("0123456789").removesuffix("/IT") for g in glosses if g.strip()]
     if not cleaned:
         return {"english": "", "glosses": [], "latency_ms": 0.0, "engine": "None", "status": "empty"}
@@ -818,7 +832,9 @@ def _translate_gloss_sequence(
     }
 
 
-def _predict_with_vocabulary(predictor: Any, sequence: np.ndarray, top_k: int, vocabulary: str = "full") -> Dict[str, Any]:
+def _predict_with_vocabulary(
+    predictor: Any, sequence: np.ndarray, top_k: int, vocabulary: str = "full"
+) -> dict[str, Any]:
     """Run the predictor; in conversation/demo mode, rank only that restricted vocabulary."""
     names = class_names_of(predictor)
     if vocabulary not in ("conversation", "demo") or not names:
@@ -834,9 +850,10 @@ CONTINUOUS_MIN_CONF = {"full": 0.18, "conversation": 0.35, "demo": 0.55}
 
 
 def _make_continuous_predict_fn(predictor: Any, user_id: str, personalization_enabled: bool, vocabulary: str = "full"):
-    def _predict_fn(seq32: np.ndarray, k: int) -> Dict[str, Any]:
+    def _predict_fn(seq32: np.ndarray, k: int) -> dict[str, Any]:
         res = _predict_with_vocabulary(predictor, seq32, k, vocabulary)
         return _apply_personalization_override(res, seq32, user_id, personalization_enabled)
+
     return _predict_fn
 
 
@@ -876,7 +893,7 @@ async def continuous_stream_endpoint(req: ContinuousStreamRequest):
     except HTTPException:
         raise
     except Exception as e:
-        raise _internal_error("Continuous stream", e)
+        raise _internal_error("Continuous stream", e) from e
 
 
 @app.post("/api/continuous/finalize")
@@ -896,7 +913,7 @@ async def continuous_finalize_endpoint(req: ContinuousFinalizeRequest):
     except HTTPException:
         raise
     except Exception as e:
-        raise _internal_error("Continuous finalize", e)
+        raise _internal_error("Continuous finalize", e) from e
 
 
 @app.post("/api/continuous/reset")
@@ -918,6 +935,7 @@ def get_fingerspelling_engine():
     global _fingerspelling_engine
     if _fingerspelling_engine is None:
         from signbridge.fingerspelling.engine import FingerspellingEngine
+
         _fingerspelling_engine = FingerspellingEngine()
     return _fingerspelling_engine
 
@@ -940,7 +958,7 @@ async def predict_fingerspelling_endpoint(request: FingerspellingRequest):
         raise
     except Exception as e:
         logger.error(f"Fingerspelling prediction failure: {e}", exc_info=True)
-        raise _internal_error("Fingerspelling prediction", e)
+        raise _internal_error("Fingerspelling prediction", e) from e
 
 
 @app.get("/api/fingerspelling/status")
@@ -981,7 +999,7 @@ async def personalization_enable(request: PersonalizationUserRequest):
     uid = _safe_user_id(request.user_id)
     state = _personalization_manager.get_model_state(uid)
     state["enabled"] = True
-    state["last_updated"] = datetime.now(timezone.utc).isoformat()
+    state["last_updated"] = datetime.now(UTC).isoformat()
     user_dir = _personalization_manager._user_dir(uid)
     user_dir.mkdir(parents=True, exist_ok=True)
     with open(_personalization_manager._model_state_path(uid), "w") as f:
@@ -994,7 +1012,7 @@ async def personalization_disable(request: PersonalizationUserRequest):
     uid = _safe_user_id(request.user_id)
     state = _personalization_manager.get_model_state(uid)
     state["enabled"] = False
-    state["last_updated"] = datetime.now(timezone.utc).isoformat()
+    state["last_updated"] = datetime.now(UTC).isoformat()
     user_dir = _personalization_manager._user_dir(uid)
     user_dir.mkdir(parents=True, exist_ok=True)
     with open(_personalization_manager._model_state_path(uid), "w") as f:
@@ -1038,7 +1056,7 @@ async def personalization_sample(request: PersonalizationSampleRequest):
     )
     state = _personalization_manager.get_model_state(uid)
     state["enabled"] = True
-    state["last_updated"] = datetime.now(timezone.utc).isoformat()
+    state["last_updated"] = datetime.now(UTC).isoformat()
     with open(_personalization_manager._model_state_path(uid), "w") as f:
         json.dump(state, f, indent=2)
     return {
@@ -1074,11 +1092,12 @@ async def personalization_reset(user_id: str = Query("default")):
 # DIAGNOSTIC ENDPOINTS FOR WEBCAM BOTTLENECKS
 # -------------------------------------------------------------------
 
+
 class DiagnosticSequenceRequest(BaseModel):
-    sequence: List[List[List[float]]] = Field(..., max_length=MAX_SEQUENCE_FRAMES, description="Shape (T, 42, 3)")
+    sequence: list[list[list[float]]] = Field(..., max_length=MAX_SEQUENCE_FRAMES, description="Shape (T, 42, 3)")
     mode: str = Field(..., description="'sign_now' or 'continuous_live'")
     window_number: int = Field(..., description="Inference window counter")
-    hand_stats: Dict[str, Any] = Field(default_factory=dict)
+    hand_stats: dict[str, Any] = Field(default_factory=dict)
     model_variant: str = "production_exp7"
 
 
@@ -1092,8 +1111,8 @@ async def diagnostic_predict_endpoint(request: DiagnosticSequenceRequest):
     3. Filtering outcomes
     4. Timestamp for temporal analysis
     """
+
     import numpy as np
-    from datetime import datetime
 
     try:
         predictor = get_predictor(request.model_variant)
@@ -1101,10 +1120,7 @@ async def diagnostic_predict_endpoint(request: DiagnosticSequenceRequest):
 
         # Basic shape validation
         if seq_np.ndim != 3 or seq_np.shape[1:] != (42, 3):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Expected shape (T, 42, 3), got {seq_np.shape}"
-            )
+            raise HTTPException(status_code=400, detail=f"Expected shape (T, 42, 3), got {seq_np.shape}")
 
         T = seq_np.shape[0]
 
@@ -1122,15 +1138,29 @@ async def diagnostic_predict_endpoint(request: DiagnosticSequenceRequest):
         top1_confidence = diagnostics["raw_predictions"]["top1"]["confidence"]
         total_active_frames = diagnostics["frame_stats"]["active_frames"]
         zero_frame_percentage = diagnostics["frame_stats"]["zero_frame_percentage"]
-        passes_filter = diagnostics["filter_analysis"]["would_pass_filter"]
-
-        # Log to console for immediate visibility
-        print(f"\n{'='*60}")
-        print(f"DIAGNOSTIC [{request.mode}] Window #{request.window_number}")
-        print(f"Raw Top-1: {top1_class} @ {top1_confidence:.2f}%")
-        print(f"Active frames: {total_active_frames}/{T} ({zero_frame_percentage:.1f}% zero)")
-        print(f"Filter pass: {passes_filter} ({'C+M' if passes_filter else 'C' if passes_confidence else 'M' if passes_margin else 'none'})")
-        print(f"{'='*60}\n")
+        filters = diagnostics["filter_analysis"]
+        passes_filter = filters["would_pass_filter"]
+        passed = (
+            "C+M"
+            if passes_filter
+            else "C"
+            if filters["passes_confidence"]
+            else "M"
+            if filters["passes_margin"]
+            else "none"
+        )
+        logger.info(
+            "Diagnostic [%s] window #%s: top-1 %s @ %.2f%%, active frames %d/%d (%.1f%% zero), filter %s (%s)",
+            request.mode,
+            request.window_number,
+            top1_class,
+            top1_confidence,
+            total_active_frames,
+            T,
+            zero_frame_percentage,
+            passes_filter,
+            passed,
+        )
 
         # Combine with original result
         combined_result = result.copy()
@@ -1141,19 +1171,19 @@ async def diagnostic_predict_endpoint(request: DiagnosticSequenceRequest):
     except HTTPException:
         raise
     except Exception as e:
-        raise _internal_error("Diagnostic prediction", e)
+        raise _internal_error("Diagnostic prediction", e) from e
 
 
 def build_prediction_diagnostics(
     seq_np: np.ndarray,
-    result: Dict[str, Any],
-    mode: Optional[str] = None,
-    window_number: Optional[int] = None,
-    hand_stats: Optional[Dict[str, Any]] = None,
+    result: dict[str, Any],
+    mode: str | None = None,
+    window_number: int | None = None,
+    hand_stats: dict[str, Any] | None = None,
     model_variant: str = "production_exp7",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Build raw model telemetry without applying frontend temporal filtering."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     T = int(seq_np.shape[0])
     hand0_active = ~np.all(seq_np[:, :21, :] == 0, axis=(1, 2))
@@ -1171,7 +1201,7 @@ def build_prediction_diagnostics(
     passes_margin = margin >= margin_threshold
 
     return {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "window_number": window_number,
         "mode": mode,
         "model_variant": model_variant,
@@ -1216,7 +1246,7 @@ def build_prediction_diagnostics(
     }
 
 
-def analyze_hand_stability(seq_np: np.ndarray) -> Dict[str, Any]:
+def analyze_hand_stability(seq_np: np.ndarray) -> dict[str, Any]:
     """Analyze hand ordering stability across frames."""
     T = seq_np.shape[0]
     hand_swaps = 0
@@ -1234,12 +1264,12 @@ def analyze_hand_stability(seq_np: np.ndarray) -> Dict[str, Any]:
             # Check if ordering is consistent (left hand should have smaller X)
             if t > 0:
                 # Compare with previous frame if both were present
-                prev_h0_present = not np.allclose(seq_np[t-1, :21], 0)
-                prev_h1_present = not np.allclose(seq_np[t-1, 21:], 0)
+                prev_h0_present = not np.allclose(seq_np[t - 1, :21], 0)
+                prev_h1_present = not np.allclose(seq_np[t - 1, 21:], 0)
 
                 if prev_h0_present and prev_h1_present:
-                    prev_h0_wrist_x = seq_np[t-1, 0, 0]
-                    prev_h1_wrist_x = seq_np[t-1, 21, 0]
+                    prev_h0_wrist_x = seq_np[t - 1, 0, 0]
+                    prev_h1_wrist_x = seq_np[t - 1, 21, 0]
 
                     # Check if hand identities swapped
                     h0_was_left = prev_h0_wrist_x < prev_h1_wrist_x
@@ -1255,20 +1285,25 @@ def analyze_hand_stability(seq_np: np.ndarray) -> Dict[str, Any]:
         "hand_swaps_detected": hand_swaps,
         "swap_percentage": round(100 * hand_swaps / max(1, T), 1),
         "stability_score": round(stability_score, 1),
-        "interpretation": "excellent" if stability_score > 95 else
-                         "good" if stability_score > 85 else
-                         "poor" if stability_score > 70 else "unstable"
+        "interpretation": "excellent"
+        if stability_score > 95
+        else "good"
+        if stability_score > 85
+        else "poor"
+        if stability_score > 70
+        else "unstable",
     }
 
 
 @app.post("/api/debug/sequence")
-async def debug_sequence_endpoint(request: Union[SequenceRequest, FlatSequenceRequest]):
+async def debug_sequence_endpoint(request: SequenceRequest | FlatSequenceRequest):
     """
     Debug endpoint: inspect every detail of the received landmark payload.
     Returns shape, wrist coords, zero-fill stats, normalization preview.
     No inference side-effects — predictor is never called.
     """
     import numpy as np
+
     from signbridge.preprocessing.normalize import normalize_sequence
 
     try:
@@ -1281,7 +1316,7 @@ async def debug_sequence_endpoint(request: Union[SequenceRequest, FlatSequenceRe
         # Normalise to (T, 42, 3) for analysis
         if ndim == 2 and seq.shape[1] == 126:
             seq3d = seq.reshape(seq.shape[0], 42, 3)
-            shape_note = f"Flat (T,126) reshaped to (T,42,3)"
+            shape_note = "Flat (T,126) reshaped to (T,42,3)"
         elif ndim == 3 and seq.shape[1:] == (42, 3):
             seq3d = seq
             shape_note = "Correct 3-D (T,42,3)"
@@ -1293,11 +1328,14 @@ async def debug_sequence_endpoint(request: Union[SequenceRequest, FlatSequenceRe
             shape_note = f"UNEXPECTED shape: {seq.shape}"
 
         if seq3d is None:
-            return JSONResponse(content={
-                "error": "Unhandled shape",
-                "shape_received": shape_received,
-                "shape_note": shape_note,
-            }, status_code=400)
+            return JSONResponse(
+                content={
+                    "error": "Unhandled shape",
+                    "shape_received": shape_received,
+                    "shape_note": shape_note,
+                },
+                status_code=400,
+            )
 
         T = seq3d.shape[0]
 
@@ -1305,17 +1343,16 @@ async def debug_sequence_endpoint(request: Union[SequenceRequest, FlatSequenceRe
         # Count frames where hand0 is zero (missing)
         hand0_zero_frames = int(np.sum(np.all(seq3d[:, :21, :] == 0, axis=(1, 2))))
         hand1_zero_frames = int(np.sum(np.all(seq3d[:, 21:, :] == 0, axis=(1, 2))))
-        frames_both_zero  = int(np.sum(
-            np.all(seq3d[:, :21, :] == 0, axis=(1, 2)) &
-            np.all(seq3d[:, 21:, :] == 0, axis=(1, 2))
-        ))
+        frames_both_zero = int(
+            np.sum(np.all(seq3d[:, :21, :] == 0, axis=(1, 2)) & np.all(seq3d[:, 21:, :] == 0, axis=(1, 2)))
+        )
 
         # ── First frame ─────────────────────────────────────────────────────
         f0 = seq3d[0]
-        first_frame_hand0_wrist = f0[0].tolist()   # landmark 0, xyz
+        first_frame_hand0_wrist = f0[0].tolist()  # landmark 0, xyz
         first_frame_hand1_wrist = f0[21].tolist()  # landmark 21, xyz
-        first_frame_hand0_all   = f0[:21].tolist()
-        first_frame_hand1_all   = f0[21:].tolist()
+        first_frame_hand0_all = f0[:21].tolist()
+        first_frame_hand1_all = f0[21:].tolist()
 
         # ── Last frame ──────────────────────────────────────────────────────
         fL = seq3d[-1]
@@ -1325,7 +1362,7 @@ async def debug_sequence_endpoint(request: Union[SequenceRequest, FlatSequenceRe
         # ── Hand ordering (first non-zero frame) ───────────────────────────
         ordering_note = "N/A"
         for fi in range(T):
-            h0w = seq3d[fi, 0, 0]   # hand0 wrist X
+            h0w = seq3d[fi, 0, 0]  # hand0 wrist X
             h1w = seq3d[fi, 21, 0]  # hand1 wrist X
             h0_present = not np.allclose(seq3d[fi, :21], 0)
             h1_present = not np.allclose(seq3d[fi, 21:], 0)
@@ -1346,8 +1383,8 @@ async def debug_sequence_endpoint(request: Union[SequenceRequest, FlatSequenceRe
         try:
             normed = normalize_sequence(seq3d)
             normed_shape = list(normed.shape)
-            normed_f0_h0_wrist = normed[0, 0].tolist()   # should be [0,0,0] after wrist subtraction
-            normed_f0_h0_mid   = normed[0, 9].tolist()   # middle MCP, scaled
+            normed_f0_h0_wrist = normed[0, 0].tolist()  # should be [0,0,0] after wrist subtraction
+            normed_f0_h0_mid = normed[0, 9].tolist()  # middle MCP, scaled
             norm_ok = np.allclose(normed[0, 0], 0) if not np.allclose(seq3d[0, :21], 0) else True
             norm_note = "✅ hand0 wrist is [0,0,0] after normalization" if norm_ok else "⚠️ wrist not zeroed"
         except Exception as ne:
@@ -1359,79 +1396,79 @@ async def debug_sequence_endpoint(request: Union[SequenceRequest, FlatSequenceRe
         # ── Value ranges ────────────────────────────────────────────────────
         global_min = float(np.min(seq3d))
         global_max = float(np.max(seq3d))
-        x_range = [float(np.min(seq3d[:,:,0])), float(np.max(seq3d[:,:,0]))]
-        y_range = [float(np.min(seq3d[:,:,1])), float(np.max(seq3d[:,:,1]))]
-        z_range = [float(np.min(seq3d[:,:,2])), float(np.max(seq3d[:,:,2]))]
+        x_range = [float(np.min(seq3d[:, :, 0])), float(np.max(seq3d[:, :, 0]))]
+        y_range = [float(np.min(seq3d[:, :, 1])), float(np.max(seq3d[:, :, 1]))]
+        z_range = [float(np.min(seq3d[:, :, 2])), float(np.max(seq3d[:, :, 2]))]
 
         result = {
             # ── Shape ──────────────────────────────────────────────────────
-            "shape_received":     shape_received,
-            "shape_note":         shape_note,
-            "num_frames":         T,
-            "num_landmarks":      42,
-            "num_coords":         3,
-            "model_expects":      "[1, 32, 126]",
-
+            "shape_received": shape_received,
+            "shape_note": shape_note,
+            "num_frames": T,
+            "num_landmarks": 42,
+            "num_coords": 3,
+            "model_expects": "[1, 32, 126]",
             # ── Frame zero-fill analysis ────────────────────────────────────
-            "hand0_zero_frames":  hand0_zero_frames,
-            "hand1_zero_frames":  hand1_zero_frames,
-            "frames_both_zero":   frames_both_zero,
-            "real_frames":        T - frames_both_zero,
-
+            "hand0_zero_frames": hand0_zero_frames,
+            "hand1_zero_frames": hand1_zero_frames,
+            "frames_both_zero": frames_both_zero,
+            "real_frames": T - frames_both_zero,
             # ── Coordinate ranges ───────────────────────────────────────────
-            "global_value_min":   round(global_min, 6),
-            "global_value_max":   round(global_max, 6),
-            "x_range":            [round(v, 6) for v in x_range],
-            "y_range":            [round(v, 6) for v in y_range],
-            "z_range":            [round(v, 6) for v in z_range],
-
+            "global_value_min": round(global_min, 6),
+            "global_value_max": round(global_max, 6),
+            "x_range": [round(v, 6) for v in x_range],
+            "y_range": [round(v, 6) for v in y_range],
+            "z_range": [round(v, 6) for v in z_range],
             # ── Hand ordering ───────────────────────────────────────────────
             "hand_ordering_check": ordering_note,
-
             # ── First frame ─────────────────────────────────────────────────
             "first_frame": {
-                "hand0_wrist_xyz":  [round(v, 6) for v in first_frame_hand0_wrist],
-                "hand1_wrist_xyz":  [round(v, 6) for v in first_frame_hand1_wrist],
+                "hand0_wrist_xyz": [round(v, 6) for v in first_frame_hand0_wrist],
+                "hand1_wrist_xyz": [round(v, 6) for v in first_frame_hand1_wrist],
                 "hand0_all_21_landmarks": [[round(v, 6) for v in lm] for lm in first_frame_hand0_all],
                 "hand1_all_21_landmarks": [[round(v, 6) for v in lm] for lm in first_frame_hand1_all],
             },
-
             # ── Last frame ──────────────────────────────────────────────────
             "last_frame": {
                 "hand0_wrist_xyz": [round(v, 6) for v in last_frame_hand0_wrist],
                 "hand1_wrist_xyz": [round(v, 6) for v in last_frame_hand1_wrist],
             },
-
             # ── Normalization preview ────────────────────────────────────────
             "normalization": {
-                "output_shape":          normed_shape,
+                "output_shape": normed_shape,
                 "hand0_wrist_after_norm": [round(v, 6) for v in normed_f0_h0_wrist] if normed_f0_h0_wrist else None,
                 "hand0_middle_mcp_after_norm": [round(v, 6) for v in normed_f0_h0_mid] if normed_f0_h0_mid else None,
-                "note":                  norm_note,
+                "note": norm_note,
             },
         }
 
         # Also print to server stdout for terminal inspection
         import json as _json
-        print("\n" + "="*60)
+
+        print("\n" + "=" * 60)
         print("DEBUG /api/debug/sequence received payload:")
-        print(_json.dumps({
-            "shape_received": shape_received,
-            "shape_note": shape_note,
-            "real_frames": T - frames_both_zero,
-            "hand0_zero_frames": hand0_zero_frames,
-            "hand1_zero_frames": hand1_zero_frames,
-            "hand_ordering_check": ordering_note,
-            "x_range": x_range,
-            "y_range": y_range,
-            "z_range": z_range,
-        }, indent=2))
-        print("="*60 + "\n")
+        print(
+            _json.dumps(
+                {
+                    "shape_received": shape_received,
+                    "shape_note": shape_note,
+                    "real_frames": T - frames_both_zero,
+                    "hand0_zero_frames": hand0_zero_frames,
+                    "hand1_zero_frames": hand1_zero_frames,
+                    "hand_ordering_check": ordering_note,
+                    "x_range": x_range,
+                    "y_range": y_range,
+                    "z_range": z_range,
+                },
+                indent=2,
+            )
+        )
+        print("=" * 60 + "\n")
 
         return JSONResponse(content=result)
 
     except Exception as e:
-        raise _internal_error("Debug sequence analysis", e)
+        raise _internal_error("Debug sequence analysis", e) from e
 
 
 @app.post("/api/predict/video")
@@ -1470,21 +1507,21 @@ async def predict_video_endpoint(
         raise
     except RuntimeError as e:
         logger.warning("Video inference unavailable: %s", e)
-        raise HTTPException(status_code=501, detail="Video inference is not available on this server")
+        raise HTTPException(status_code=501, detail="Video inference is not available on this server") from e
     except Exception as e:
-        raise _internal_error("Video processing", e)
+        raise _internal_error("Video processing", e) from e
 
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 class NLPSmoothRequest(BaseModel):
-    glosses: List[str] = Field(..., max_length=64, description="List of recognized ASL gloss tokens")
-    hypotheses: Optional[List[List[Dict[str, Any]]]] = Field(
+    glosses: list[str] = Field(..., max_length=64, description="List of recognized ASL gloss tokens")
+    hypotheses: list[list[dict[str, Any]]] | None = Field(
         default=None,
         description="Optional per-slot Top-K candidate distributions from continuous CSLR",
     )
-    non_manual: Optional[Dict[str, Any]] = Field(
+    non_manual: dict[str, Any] | None = Field(
         default=None,
         description="Optional non-manual markers (wh_question, yn_question, negative)",
     )
@@ -1492,7 +1529,7 @@ class NLPSmoothRequest(BaseModel):
 
 class TTSRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=1000, description="English sentence to convert to speech")
-    voice: Optional[str] = Field("af_sarah", pattern=r"^[a-z]{2}_[a-z]{2,20}$", description="Kokoro voice name")
+    voice: str | None = Field("af_sarah", pattern=r"^[a-z]{2}_[a-z]{2,20}$", description="Kokoro voice name")
 
 
 @app.post("/api/nlp/smooth")
@@ -1545,19 +1582,20 @@ async def pipeline_status_endpoint():
     """
     Returns real status of Groq AI, Qwen, and Kokoro TTS services.
     """
-    return JSONResponse(content={
-        "groq": {
-            "available": _groq_service.is_available(),
-            "model": _groq_service.model_name,
-            "api_key_configured": bool(_groq_service.api_key),
-            "engine": "Groq Cloud AI"
-        },
-        "qwen": {
-            "available": _qwen_service.is_available(),
-            "model": _qwen_service.model_name,
-            "device": _qwen_service.device,
-            "engine": "Direct PyTorch/Transformers"
-        },
-        "tts": _tts_service.get_status()
-    })
-
+    return JSONResponse(
+        content={
+            "groq": {
+                "available": _groq_service.is_available(),
+                "model": _groq_service.model_name,
+                "api_key_configured": bool(_groq_service.api_key),
+                "engine": "Groq Cloud AI",
+            },
+            "qwen": {
+                "available": _qwen_service.is_available(),
+                "model": _qwen_service.model_name,
+                "device": _qwen_service.device,
+                "engine": "Direct PyTorch/Transformers",
+            },
+            "tts": _tts_service.get_status(),
+        }
+    )

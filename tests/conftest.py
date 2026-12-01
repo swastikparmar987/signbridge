@@ -20,12 +20,17 @@ REQUIRED_ARTIFACTS = {
     ],
     "onnx": [TRAINED / "full_2731" / "ensemble_v2" / "exp16.onnx"],
     "tts": [TRAINED / "tts" / "kokoro-v0_19.onnx"],
+    # Parity checks compare against the ASL Citizen test split (~46 GB dataset, not in git)
+    "dataset": [
+        TRAINED / "best_gru_normalized.pth",
+        PROJECT_ROOT / "dataset" / "ASL_Citizen" / "splits" / "test.csv",
+    ],
 }
 
 # Test modules / classes that need real model artifacts, mapped to the artifact group.
 WEIGHT_DEPENDENT = {
     "test_api_continuous.py": "model",
-    "test_pipeline_parity.py": "model",
+    "test_pipeline_parity.py": "dataset",
     "test_onnx_ensemble_v2.py": "onnx",
     "test_real_pipeline.py": "tts",
     "test_vocabulary.py::TestConversationModeApi": "model",
@@ -43,5 +48,5 @@ def pytest_collection_modifyitems(config, items):
                 missing = _missing(group)
                 if missing:
                     rel = ", ".join(str(p.relative_to(PROJECT_ROOT)) for p in missing)
-                    item.add_marker(pytest.mark.skip(reason=f"model weights not present: {rel}"))
+                    item.add_marker(pytest.mark.skip(reason=f"model weights or dataset not present: {rel}"))
                 break

@@ -9,11 +9,11 @@ and trailing rest auto-finalization), OOD static/jitter streams, and ASL NLP gra
 
 import argparse
 import json
-import os
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any
 
 import numpy as np
 import torch
@@ -28,13 +28,11 @@ from signbridge.language.asl_grammar import asl_rules_to_english
 from signbridge.preprocessing.landmarks import compute_sequence_activity
 
 
-def levenshtein_sdi(ref: Sequence[str], hyp: Sequence[str]) -> Tuple[int, int, int]:
+def levenshtein_sdi(ref: Sequence[str], hyp: Sequence[str]) -> tuple[int, int, int]:
     """Return (substitutions, deletions, insertions) aligning hyp to ref."""
     n, m = len(ref), len(hyp)
     # dp[i][j] = (cost, subs, dels, ins)
-    dp: List[List[Tuple[int, int, int, int]]] = [
-        [(0, 0, 0, 0) for _ in range(m + 1)] for _ in range(n + 1)
-    ]
+    dp: list[list[tuple[int, int, int, int]]] = [[(0, 0, 0, 0) for _ in range(m + 1)] for _ in range(n + 1)]
     for i in range(1, n + 1):
         dp[i][0] = (i, 0, i, 0)
     for j in range(1, m + 1):
@@ -54,7 +52,7 @@ def levenshtein_sdi(ref: Sequence[str], hyp: Sequence[str]) -> Tuple[int, int, i
     return s, d, ins
 
 
-def load_ensemble_from_json(config_path: Path, device: Optional[torch.device] = None) -> EnsemblePredictor:
+def load_ensemble_from_json(config_path: Path, device: torch.device | None = None) -> EnsemblePredictor:
     cfg = json.loads(config_path.read_text(encoding="utf-8"))
     members = []
     temps = []
@@ -91,13 +89,13 @@ def select_active_test_indices(test_x: np.ndarray, min_active: int = 12, min_mot
 
 
 def stitch_continuous_stream(
-    clips: List[np.ndarray],
+    clips: list[np.ndarray],
     transition_frames: int = 6,
     inter_rest_frames: int = 5,
     trailing_rest_frames: int = 42,
 ) -> np.ndarray:
     """Stitch isolated (32, 42, 3) clips into a realistic continuous stream."""
-    chunks: List[np.ndarray] = []
+    chunks: list[np.ndarray] = []
     # Brief initial settle so segmenter sees neutral onset
     chunks.append(np.repeat(clips[0][:1], 3, axis=0))
 
@@ -128,16 +126,16 @@ def stitch_continuous_stream(
 def evaluate_streams(
     name: str,
     predictor: Any,
-    streams: List[Tuple[List[str], np.ndarray]],
+    streams: list[tuple[list[str], np.ndarray]],
     batch_size: int = 5,
     fps: float = 30.0,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     mgr = ContinuousCSLRSessionManager()
     dt_ms = 1000.0 / fps
 
-    window_latencies: List[float] = []
+    window_latencies: list[float] = []
 
-    def _predict_fn(seq32: np.ndarray, k: int) -> Dict[str, Any]:
+    def _predict_fn(seq32: np.ndarray, k: int) -> dict[str, Any]:
         t0 = time.perf_counter()
         out = predictor.predict_sequence(seq32, is_normalized=False, top_k=k)
         window_latencies.append((time.perf_counter() - t0) * 1000.0)
@@ -156,8 +154,8 @@ def evaluate_streams(
     for s_idx, (ref_glosses, frames) in enumerate(streams):
         sid = f"{name}_{s_idx}"
         mgr.reset(sid)
-        hyp_glosses: Optional[List[str]] = None
-        hyp_top_k_sets: List[set] = []
+        hyp_glosses: list[str] | None = None
+        hyp_top_k_sets: list[set] = []
 
         t_ms = 0.0
         for pos in range(0, len(frames), batch_size):
@@ -175,20 +173,14 @@ def evaluate_streams(
             if state.get("pause_finalized") and state.get("finalized_utterance"):
                 fin = state["finalized_utterance"]
                 hyp_glosses = [g.upper() for g in fin.get("glosses", [])]
-                hyp_top_k_sets = [
-                    {str(c.get("gloss", "")).upper() for c in slot}
-                    for slot in fin.get("hypotheses", [])
-                ]
+                hyp_top_k_sets = [{str(c.get("gloss", "")).upper() for c in slot} for slot in fin.get("hypotheses", [])]
                 auto_finalized += 1
                 break
 
         if hyp_glosses is None:
             fin = mgr.finalize(sid, predict_fn=_predict_fn, clear_after=True)
             hyp_glosses = [g.upper() for g in fin.get("glosses", [])]
-            hyp_top_k_sets = [
-                {str(c.get("gloss", "")).upper() for c in slot}
-                for slot in fin.get("hypotheses", [])
-            ]
+            hyp_top_k_sets = [{str(c.get("gloss", "")).upper() for c in slot} for slot in fin.get("hypotheses", [])]
 
         ref_upper = [g.upper() for g in ref_glosses]
         s, d, ins = levenshtein_sdi(ref_upper, hyp_glosses)
@@ -229,14 +221,14 @@ def evaluate_ood_streams(
     active_ids: np.ndarray,
     num_ood: int = 100,
     seed: int = 42,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     rng = np.random.default_rng(seed)
     mgr = ContinuousCSLRSessionManager()
     dt_ms = 1000.0 / 30.0
     false_trigger_streams = 0
     total_spurious_tokens = 0
 
-    def _predict_fn(seq32: np.ndarray, k: int) -> Dict[str, Any]:
+    def _predict_fn(seq32: np.ndarray, k: int) -> dict[str, Any]:
         return predictor.predict_sequence(seq32, is_normalized=False, top_k=k)
 
     chosen = rng.choice(active_ids, size=min(num_ood, len(active_ids)), replace=False)
@@ -261,7 +253,7 @@ def evaluate_ood_streams(
 
         sid = f"ood_{idx}"
         mgr.reset(sid)
-        emitted: List[str] = []
+        emitted: list[str] = []
         t_ms = 0.0
         for pos in range(0, len(stream), 6):
             chunk = stream[pos : pos + 6]
@@ -289,7 +281,7 @@ def evaluate_ood_streams(
     }
 
 
-def evaluate_asl_grammar_rules() -> Dict[str, Any]:
+def evaluate_asl_grammar_rules() -> dict[str, Any]:
     cases = [
         (["TOMORROW", "I", "GO", "SCHOOL"], None, {"should_contain": ["tomorrow", "go", "school"]}),
         (["BOOK", "YOU", "WANT", "WHAT"], {"wh_question": True}, {"endswith": "?"}),
@@ -331,19 +323,19 @@ def evaluate_asl_grammar_rules() -> Dict[str, Any]:
 def build_stream_fixtures(
     test_x: np.ndarray,
     test_y: np.ndarray,
-    class_names: List[str],
+    class_names: list[str],
     active_ids: np.ndarray,
     num_streams: int,
     seed: int,
-) -> Tuple[List[Tuple[List[str], np.ndarray]], List[Tuple[List[str], np.ndarray]]]:
+) -> tuple[list[tuple[list[str], np.ndarray]], list[tuple[list[str], np.ndarray]]]:
     rng = np.random.default_rng(seed)
-    paused_streams: List[Tuple[List[str], np.ndarray]] = []
-    continuous_streams: List[Tuple[List[str], np.ndarray]] = []
+    paused_streams: list[tuple[list[str], np.ndarray]] = []
+    continuous_streams: list[tuple[list[str], np.ndarray]] = []
 
     for _ in range(num_streams):
         n_signs = int(rng.integers(3, 6))  # 3 to 5 signs
         picked_ids = []
-        picked_labels: List[int] = []
+        picked_labels: list[int] = []
         attempts = 0
         while len(picked_ids) < n_signs and attempts < 40:
             attempts += 1
@@ -356,10 +348,16 @@ def build_stream_fixtures(
         clips = [test_x[cid] for cid in picked_ids]
         glosses = [class_names[lbl] for lbl in picked_labels]
         paused_streams.append(
-            (glosses, stitch_continuous_stream(clips, transition_frames=6, inter_rest_frames=5, trailing_rest_frames=42))
+            (
+                glosses,
+                stitch_continuous_stream(clips, transition_frames=6, inter_rest_frames=5, trailing_rest_frames=42),
+            )
         )
         continuous_streams.append(
-            (glosses, stitch_continuous_stream(clips, transition_frames=6, inter_rest_frames=0, trailing_rest_frames=42))
+            (
+                glosses,
+                stitch_continuous_stream(clips, transition_frames=6, inter_rest_frames=0, trailing_rest_frames=42),
+            )
         )
     return paused_streams, continuous_streams
 
@@ -367,13 +365,13 @@ def build_stream_fixtures(
 def run_benchmark_for_predictor(
     label: str,
     predictor: Any,
-    paused_streams: List[Tuple[List[str], np.ndarray]],
-    flow_streams: List[Tuple[List[str], np.ndarray]],
+    paused_streams: list[tuple[list[str], np.ndarray]],
+    flow_streams: list[tuple[list[str], np.ndarray]],
     test_x: np.ndarray,
     active_ids: np.ndarray,
     num_ood: int,
     seed: int,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     print(f"\n=== Evaluating Continuous Suite: {label} ===", flush=True)
     res_paused = evaluate_streams(f"{label}_paused", predictor, paused_streams)
     print(
@@ -411,7 +409,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Continuous CSLR + OOD + Grammar benchmark evaluator")
     parser.add_argument("--checkpoint", type=str, default=None, help="Candidate single model checkpoint")
     parser.add_argument("--ensemble-config", type=str, default=None, help="Candidate ensemble_config.json")
-    parser.add_argument("--baseline-ckpt", type=str, default=None, help="Optional baseline checkpoint for side-by-side comparison")
+    parser.add_argument(
+        "--baseline-ckpt", type=str, default=None, help="Optional baseline checkpoint for side-by-side comparison"
+    )
     parser.add_argument("--num-streams", type=int, default=200, help="Number of 3-5 sign test.csv streams")
     parser.add_argument("--num-ood", type=int, default=100, help="Number of OOD static/rest streams")
     parser.add_argument("--seed", type=int, default=42)
@@ -432,7 +432,7 @@ def main() -> None:
     active_ids = select_active_test_indices(test_x, min_active=12, min_motion=0.08)
     print(
         f"Loaded test cache: total={len(test_x)} clips, active_eligible={len(active_ids)} "
-        f"({len(active_ids)/max(1, len(test_x))*100:.1f}%)"
+        f"({len(active_ids) / max(1, len(test_x)) * 100:.1f}%)"
     )
 
     paused_streams, flow_streams = build_stream_fixtures(
@@ -444,7 +444,7 @@ def main() -> None:
         seed=args.seed,
     )
 
-    report: Dict[str, Any] = {
+    report: dict[str, Any] = {
         "num_streams": args.num_streams,
         "num_ood": args.num_ood,
         "seed": args.seed,

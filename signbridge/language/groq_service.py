@@ -1,16 +1,18 @@
-import os
-import time
-import re
 import logging
-from typing import Dict, Any, Optional, List
+import os
+import re
+import time
+from typing import Any
 
 try:
     from groq import Groq
+
     GROQ_AVAILABLE = True
 except ImportError:
     GROQ_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
+
 
 def _load_env_key() -> str:
     key = os.getenv("GROQ_API_KEY", "").strip()
@@ -18,12 +20,13 @@ def _load_env_key() -> str:
         return key
     env_file = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), ".env")
     if os.path.exists(env_file):
-        with open(env_file, "r", encoding="utf-8") as f:
+        with open(env_file, encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if line.startswith("GROQ_API_KEY="):
                     return line.split("=", 1)[1].strip("\"' ")
     return ""
+
 
 class GroqLanguageService:
     """
@@ -31,7 +34,8 @@ class GroqLanguageService:
     Translates ASL Glosses into natural, fluent English sentences using ultra-fast Groq LLMs.
     Falls back gracefully to fast local rule-based NLP if GROQ_API_KEY is not configured or offline.
     """
-    def __init__(self, api_key: Optional[str] = None, model_name: str = "qwen/qwen3.8-27b"):
+
+    def __init__(self, api_key: str | None = None, model_name: str = "qwen/qwen3.8-27b"):
         self.api_key = api_key or _load_env_key()
         self.model_name = model_name
         self.client = None
@@ -47,6 +51,7 @@ class GroqLanguageService:
             self._init_error = "groq Python SDK not installed"
 
         from signbridge.language.asl_grammar import TRANSLATION_SYSTEM_PROMPT
+
         self.system_prompt = TRANSLATION_SYSTEM_PROMPT
 
         # High-frequency fallback dictionary for local instant rules
@@ -68,13 +73,13 @@ class GroqLanguageService:
             "PLEASE HELP ME": "Please help me.",
             "ME LOVE YOU": "I love you.",
             "YES PLEASE": "Yes, please.",
-            "NO THANK YOU": "No, thank you."
+            "NO THANK YOU": "No, thank you.",
         }
 
     def is_available(self) -> bool:
         return GROQ_AVAILABLE and bool(self.api_key) and self.client is not None
 
-    def _rule_based_translation(self, glosses: List[str]) -> str:
+    def _rule_based_translation(self, glosses: list[str]) -> str:
         """Fast local rule-based ASL gloss to English translator fallback."""
         clean_glosses = [g.strip().upper() for g in glosses if g.strip()]
         if not clean_glosses:
@@ -85,14 +90,22 @@ class GroqLanguageService:
             return self.gloss_phrases[full_key]
 
         pronoun_map = {
-            "ME": "I", "I": "I", "MY": "my", "YOU": "you", "YOUR": "your",
-            "HE": "he", "HIS": "his", "SHE": "she", "HER": "her",
-            "WE": "we", "OUR": "our", "THEY": "they", "THEIR": "their"
+            "ME": "I",
+            "I": "I",
+            "MY": "my",
+            "YOU": "you",
+            "YOUR": "your",
+            "HE": "he",
+            "HIS": "his",
+            "SHE": "she",
+            "HER": "her",
+            "WE": "we",
+            "OUR": "our",
+            "THEY": "they",
+            "THEIR": "their",
         }
 
-        verb_be_map = {
-            "AM": "am", "IS": "is", "ARE": "are", "WAS": "was", "WERE": "were"
-        }
+        verb_be_map = {"AM": "am", "IS": "is", "ARE": "are", "WAS": "was", "WERE": "were"}
 
         words = []
         for g in clean_glosses:
@@ -108,10 +121,10 @@ class GroqLanguageService:
 
     def translate_glosses(
         self,
-        glosses: List[str],
-        hypotheses: Optional[List[List[Dict[str, Any]]]] = None,
-        non_manual: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        glosses: list[str],
+        hypotheses: list[list[dict[str, Any]]] | None = None,
+        non_manual: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """
         Translate a list of ASL glosses into a natural English sentence via Groq API,
         or fall back to local ASL-grammar NLP rules if key is missing/invalid.
@@ -134,16 +147,18 @@ class GroqLanguageService:
                 chat_completion = self.client.chat.completions.create(
                     messages=[
                         {"role": "system", "content": self.system_prompt},
-                        {"role": "user", "content": user_prompt}
+                        {"role": "user", "content": user_prompt},
                     ],
                     model=self.model_name,
                     temperature=0.1,
-                    max_tokens=80
+                    max_tokens=80,
                 )
                 raw_response = chat_completion.choices[0].message.content.strip()
                 raw_response = re.sub(r"<think>[\s\S]*?</think>", "", raw_response).strip()
-                clean_sentence = re.sub(r'[*_#`]', '', raw_response).strip()
-                if (clean_sentence.startswith('"') and clean_sentence.endswith('"')) or (clean_sentence.startswith("'") and clean_sentence.endswith("'")):
+                clean_sentence = re.sub(r"[*_#`]", "", raw_response).strip()
+                if (clean_sentence.startswith('"') and clean_sentence.endswith('"')) or (
+                    clean_sentence.startswith("'") and clean_sentence.endswith("'")
+                ):
                     clean_sentence = clean_sentence[1:-1].strip()
 
                 if clean_sentence:
@@ -153,7 +168,7 @@ class GroqLanguageService:
                         "latency_ms": latency_ms,
                         "status": "success",
                         "engine": f"Groq AI ({self.model_name})",
-                        "error": None
+                        "error": None,
                     }
             except Exception as e:
                 logger.warning(f"Groq API call failed: {e}. Falling back to local NLP rules.")
@@ -169,5 +184,5 @@ class GroqLanguageService:
             "latency_ms": latency_ms,
             "status": "success",
             "engine": "Fast Local ASL-Grammar NLP (Groq fallback)",
-            "error": None
+            "error": None,
         }

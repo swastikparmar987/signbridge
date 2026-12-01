@@ -4,14 +4,15 @@ import json
 import socketserver
 import subprocess
 import threading
-import time
-from pathlib import Path
 import urllib.request
-import websockets
+from pathlib import Path
+
 import numpy as np
+import websockets
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES_DIR = PROJECT_ROOT / "tests" / "fixtures"
+
 
 class CustomHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
@@ -20,24 +21,30 @@ class CustomHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
+
 def start_server(port=8899):
     httpd = socketserver.TCPServer(("", port), CustomHandler)
     t = threading.Thread(target=httpd.serve_forever, daemon=True)
     t.start()
     return httpd
 
+
 async def run_cdp_test():
     port = 8899
     httpd = start_server(port)
 
     brave_bin = "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
-    proc = subprocess.Popen([
-        brave_bin,
-        "--headless=new",
-        "--remote-debugging-port=9222",
-        "--no-sandbox",
-        "about:blank",
-    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(
+        [
+            brave_bin,
+            "--headless=new",
+            "--remote-debugging-port=9222",
+            "--no-sandbox",
+            "about:blank",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
     await asyncio.sleep(1.0)
 
@@ -51,11 +58,7 @@ async def run_cdp_test():
             await ws.send(json.dumps({"id": 2, "method": "Runtime.enable"}))
 
             target_url = f"http://127.0.0.1:{port}/fixtures/run_js_mediapipe.html"
-            await ws.send(json.dumps({
-                "id": 3,
-                "method": "Page.navigate",
-                "params": {"url": target_url}
-            }))
+            await ws.send(json.dumps({"id": 3, "method": "Page.navigate", "params": {"url": target_url}}))
 
             result = None
             for step in range(30):
@@ -66,8 +69,8 @@ async def run_cdp_test():
                     "method": "Runtime.evaluate",
                     "params": {
                         "expression": "JSON.stringify({res: window.__MEDIAPIPE_RESULT__ || null, logs: window.__LOGS__ || [], err: window.__ERROR__ || null})",
-                        "returnByValue": True
-                    }
+                        "returnByValue": True,
+                    },
                 }
                 await ws.send(json.dumps(eval_msg))
 
@@ -87,7 +90,7 @@ async def run_cdp_test():
                                 if parsed.get("res"):
                                     result = parsed["res"]
                                     break
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         break
                 if result:
                     break
@@ -101,6 +104,7 @@ async def run_cdp_test():
             proc.kill()
         httpd.shutdown()
 
+
 def main():
     print("=" * 70)
     print("🔬 PHASE 6: PYTHON MEDIAPIPE VS JAVASCRIPT MEDIAPIPE FORENSIC AUDIT")
@@ -111,7 +115,7 @@ def main():
         json.dump(js_data, f, indent=2)
 
     py_json_path = FIXTURES_DIR / "python_mediapipe_frame_20.json"
-    with open(py_json_path, "r") as f:
+    with open(py_json_path) as f:
         py_data = json.load(f)
 
     print("\n1. DETECTION PARITY:")
@@ -150,6 +154,7 @@ def main():
         print(f"   Mirror Check: Max |py_x - (1 - js_x)| = {mirror_diff_x:.6f}")
 
         from signbridge.preprocessing.normalize import normalize_hand
+
         py_norm = normalize_hand(py_lms)
         js_norm = normalize_hand(js_lms)
         norm_diff = float(np.max(np.abs(py_norm - js_norm)))
@@ -160,13 +165,16 @@ def main():
         print(f"   Mean Normalized Difference: {norm_mean:.6f}")
 
         if norm_diff < 0.05:
-            print("\n   ✅ RESULT: Python and JS MediaPipe produce identical normalized representations (< 0.05 max diff).")
+            print(
+                "\n   ✅ RESULT: Python and JS MediaPipe produce identical normalized representations (< 0.05 max diff)."
+            )
         else:
             print("\n   ⚠️ RESULT: Measurable difference between Python and JS normalization.")
     else:
         print("\n❌ Failed to extract JS landmarks.")
 
     print("=" * 70)
+
 
 if __name__ == "__main__":
     main()

@@ -1,7 +1,8 @@
-import time
 import logging
+import time
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Union
+from typing import Any
+
 import numpy as np
 
 logger = logging.getLogger(__name__)
@@ -23,18 +24,18 @@ class FingerspellingEngine:
 
     def __init__(
         self,
-        weights_path: Optional[Union[str, Path]] = None,
-        model_path: Optional[Union[str, Path]] = None,
+        weights_path: str | Path | None = None,
+        model_path: str | Path | None = None,
         num_threads: int = 4,
     ):
         self.num_threads = int(num_threads)
         self.weights_path = Path(weights_path) if weights_path is not None else WEIGHTS_PATH
         self.model_path = Path(model_path) if model_path is not None else TFLITE_PATH
 
-        self.w1: Optional[np.ndarray] = None
-        self.b1: Optional[np.ndarray] = None
-        self.w2: Optional[np.ndarray] = None
-        self.b2: Optional[np.ndarray] = None
+        self.w1: np.ndarray | None = None
+        self.b1: np.ndarray | None = None
+        self.w2: np.ndarray | None = None
+        self.b2: np.ndarray | None = None
         if self.weights_path.exists():
             data = np.load(self.weights_path)
             self.w1 = data["w1"]  # (63, 128)
@@ -42,8 +43,8 @@ class FingerspellingEngine:
             self.w2 = data["w2"]  # (128, 26)
             self.b2 = data["b2"]  # (26,)
 
-        from signbridge.fingerspelling.preprocessing import FingerspellingPreprocessor
         from signbridge.fingerspelling.decoder import FingerspellingDecoder
+        from signbridge.fingerspelling.preprocessing import FingerspellingPreprocessor
 
         self.preprocessor = FingerspellingPreprocessor()
         self.decoder = FingerspellingDecoder()
@@ -52,6 +53,7 @@ class FingerspellingEngine:
         if self.model_path.exists():
             try:
                 from ai_edge_litert.interpreter import Interpreter
+
                 self._interpreter = Interpreter(model_path=str(self.model_path), num_threads=self.num_threads)
                 self._signature_runner = self._interpreter.get_signature_runner("serving_default")
             except Exception as e:
@@ -66,7 +68,7 @@ class FingerspellingEngine:
             f"FingerspellingEngine initialized (mlp={self.w1 is not None}, tflite={self._signature_runner is not None})"
         )
 
-    def _extract_active_hand(self, frame_landmarks: np.ndarray) -> Optional[np.ndarray]:
+    def _extract_active_hand(self, frame_landmarks: np.ndarray) -> np.ndarray | None:
         """
         Extract the 21 landmarks of the primary signing hand from a frame.
         Supports inputs of shape (21, 3), (42, 3), or flat arrays.
@@ -128,18 +130,18 @@ class FingerspellingEngine:
 
     def predict(
         self,
-        sequence: Union[List[Any], np.ndarray],
+        sequence: list[Any] | np.ndarray,
         min_char_prob: float = 0.25,
-        target_len: Optional[int] = 64,
-    ) -> Dict[str, Any]:
+        target_len: int | None = 64,
+    ) -> dict[str, Any]:
         """
         Run inference on sequence of streaming frames.
-        
+
         Args:
             sequence: List or array of frames [T, 42, 3] or [T, 21, 3].
             min_char_prob: Minimum confidence threshold.
             target_len: Unused parameter kept for API signature compatibility.
-            
+
         Returns:
             Dictionary with recognized letter, confidence, stability, and top-k.
         """
@@ -162,17 +164,11 @@ class FingerspellingEngine:
                     "top_k": [],
                     "device": "Apple Silicon M2 Pro",
                 }
-            if probe.ndim == 3 and probe.shape[1] == 92:
-                use_tflite = True
-            elif probe.ndim == 2 and probe.shape[1] == 276:
-                use_tflite = True
-            elif self.w1 is None:
+            if probe.ndim == 3 and probe.shape[1] == 92 or probe.ndim == 2 and probe.shape[1] == 276 or self.w1 is None:
                 use_tflite = True
 
         if use_tflite and self._signature_runner is not None:
-            features = self.preprocessor.preprocess_sequence(
-                sequence, target_len=target_len or 64, min_len=16
-            )
+            features = self.preprocessor.preprocess_sequence(sequence, target_len=target_len or 64, min_len=16)
             outputs = self._signature_runner(inputs=features)["outputs"]
             decoded = self.decoder.decode_greedy(outputs, min_char_prob=min_char_prob)
             latency = (time.perf_counter() - t0) * 1000.0
@@ -185,7 +181,9 @@ class FingerspellingEngine:
                 "stability": round(float(decoded["stability"]) * 100.0, 1),
                 "is_active": len(clean_text) > 0,
                 "latency_ms": round(latency, 2),
-                "top_k": [{"char": last_char, "confidence": round(float(decoded["confidence"]) * 100.0, 1)}] if last_char else [],
+                "top_k": [{"char": last_char, "confidence": round(float(decoded["confidence"]) * 100.0, 1)}]
+                if last_char
+                else [],
                 "frames_evaluated": int(features.shape[0]),
                 "backend": "LiteRT XNNPACK",
                 "device": "Apple Silicon M2 Pro",
@@ -206,7 +204,7 @@ class FingerspellingEngine:
 
         # Analyze the most recent 16 frames and ignore degenerate/collapsed hand shapes
         recent_frames = seq_arr[-16:] if len(seq_arr) > 16 else seq_arr
-        valid_probs: List[np.ndarray] = []
+        valid_probs: list[np.ndarray] = []
 
         for frame in recent_frames:
             hand = self._extract_active_hand(frame)
@@ -240,8 +238,7 @@ class FingerspellingEngine:
         # Top-3 predictions
         sorted_indices = np.argsort(smooth_probs)[::-1]
         top_k = [
-            {"char": ALPHABET[i], "confidence": round(float(smooth_probs[i]) * 100, 1)}
-            for i in sorted_indices[:3]
+            {"char": ALPHABET[i], "confidence": round(float(smooth_probs[i]) * 100, 1)} for i in sorted_indices[:3]
         ]
 
         # Stability: margin between 1st and 2nd top class

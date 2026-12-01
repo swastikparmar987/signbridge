@@ -8,7 +8,6 @@ Preserves pretrained EXP11 adapter, GRU backbone, and classifier weights.
 """
 
 import json
-import math
 import sys
 import time
 from pathlib import Path
@@ -22,12 +21,12 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from signbridge.inference.model import BiGRUArcFaceClassifier, Exp11AdapterClassifier
-from signbridge.preprocessing.skeleton_augment import apply_skeleton_warp
-from signbridge.preprocessing.normalize import normalize_sequence
 from signbridge.preprocessing.features import build_xyz_velocity_features
+from signbridge.preprocessing.normalize import normalize_sequence
+from signbridge.preprocessing.skeleton_augment import apply_skeleton_warp
 from signbridge.training.config import (
-    AugmentationConfig,
     FULL_OUTPUT_DIR,
+    AugmentationConfig,
     get_device,
     load_full_glosses,
     set_seed,
@@ -82,7 +81,9 @@ def run_sanity_checks(exp11_checkpoint_path: Path, device: torch.device):
 
     # Verify ArcFace parameters
     if model.backbone.m != 0.35 or model.backbone.s != 32.0:
-        raise ValueError(f"ArcFace parameter mismatch: expected m=0.35, s=32.0, got m={model.backbone.m}, s={model.backbone.s}")
+        raise ValueError(
+            f"ArcFace parameter mismatch: expected m=0.35, s=32.0, got m={model.backbone.m}, s={model.backbone.s}"
+        )
     print("1. EXP11 checkpoint loaded successfully into Exp11AdapterClassifier.")
     print(f"2. ArcFace parameters verified: margin m={model.backbone.m}, scale s={model.backbone.s}.")
 
@@ -92,7 +93,9 @@ def run_sanity_checks(exp11_checkpoint_path: Path, device: torch.device):
         out_unaugmented = model(x_unaugmented)
     if out_unaugmented.shape != (4, 2731) or not torch.isfinite(out_unaugmented).all():
         raise ValueError("Unaugmented sample forward pass returned invalid shape or non-finite values!")
-    print(f"3. Unaugmented forward pass verified: input {tuple(x_unaugmented.shape)} -> output {tuple(out_unaugmented.shape)}.")
+    print(
+        f"3. Unaugmented forward pass verified: input {tuple(x_unaugmented.shape)} -> output {tuple(out_unaugmented.shape)}."
+    )
 
     # 3. Test forward pass with skeleton-warped sample + recomputed velocity
     raw_landmarks = np.random.randn(32, 42, 3).astype(np.float32)
@@ -105,7 +108,9 @@ def run_sanity_checks(exp11_checkpoint_path: Path, device: torch.device):
         out_warped = model(x_warped)
     if out_warped.shape != (1, 2731) or not torch.isfinite(out_warped).all():
         raise ValueError("Skeleton-warped sample forward pass returned invalid shape or non-finite values!")
-    print(f"4. Skeleton-warped sample forward pass verified: input {tuple(x_warped.shape)} -> output {tuple(out_warped.shape)}.")
+    print(
+        f"4. Skeleton-warped sample forward pass verified: input {tuple(x_warped.shape)} -> output {tuple(out_warped.shape)}."
+    )
 
     # 4. DataLoaders check
     train_l, val_l, test_l, _ = create_velocity_dataloaders(batch_size=32, use_skeleton_warp=True, seed=42)
@@ -212,15 +217,17 @@ def main():
     for epoch in range(1, 4):
         train_res = run_epoch(model, train_loader, criterion, stage1_optimizer, device)
         val_res = validate(model, val_loader, criterion, device)
-        history.append({
-            "stage": 1,
-            "epoch": epoch,
-            **train_res,
-            **val_res,
-            "lr_classifier": stage1_optimizer.param_groups[0]["lr"],
-            "lr_adapter": 0.0,
-            "lr_gru": 0.0,
-        })
+        history.append(
+            {
+                "stage": 1,
+                "epoch": epoch,
+                **train_res,
+                **val_res,
+                "lr_classifier": stage1_optimizer.param_groups[0]["lr"],
+                "lr_adapter": 0.0,
+                "lr_gru": 0.0,
+            }
+        )
         print(
             f"[Stage 1] Ep {epoch:02d}/03 | train acc {train_res['train_accuracy']:.2f}% | "
             f"val top1 {val_res['top1']:.2f}% top5 {val_res['top5']:.2f}%",
@@ -261,11 +268,19 @@ def main():
     for param in model.backbone.layer_norm.parameters():
         param.requires_grad = True
 
-    stage2_optimizer = torch.optim.Adam([
-        {"params": model.adapter.parameters(), "lr": 1e-4},
-        {"params": model.backbone.classifier.parameters(), "lr": 5e-5},
-        {"params": [p for name, p in model.backbone.named_parameters() if p.requires_grad and "classifier" not in name], "lr": 5e-6},
-    ], weight_decay=1e-4)
+    stage2_optimizer = torch.optim.Adam(
+        [
+            {"params": model.adapter.parameters(), "lr": 1e-4},
+            {"params": model.backbone.classifier.parameters(), "lr": 5e-5},
+            {
+                "params": [
+                    p for name, p in model.backbone.named_parameters() if p.requires_grad and "classifier" not in name
+                ],
+                "lr": 5e-6,
+            },
+        ],
+        weight_decay=1e-4,
+    )
 
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(stage2_optimizer, T_max=10, eta_min=1e-6)
 
@@ -274,15 +289,17 @@ def main():
         val_res = validate(model, val_loader, criterion, device)
         scheduler.step()
 
-        history.append({
-            "stage": 2,
-            "epoch": epoch,
-            **train_res,
-            **val_res,
-            "lr_adapter": stage2_optimizer.param_groups[0]["lr"],
-            "lr_classifier": stage2_optimizer.param_groups[1]["lr"],
-            "lr_gru": stage2_optimizer.param_groups[2]["lr"],
-        })
+        history.append(
+            {
+                "stage": 2,
+                "epoch": epoch,
+                **train_res,
+                **val_res,
+                "lr_adapter": stage2_optimizer.param_groups[0]["lr"],
+                "lr_classifier": stage2_optimizer.param_groups[1]["lr"],
+                "lr_gru": stage2_optimizer.param_groups[2]["lr"],
+            }
+        )
         print(
             f"[Stage 2] Ep {epoch:02d}/13 | train acc {train_res['train_accuracy']:.2f}% | "
             f"val top1 {val_res['top1']:.2f}% top5 {val_res['top5']:.2f}%",
@@ -366,10 +383,18 @@ def main():
         json.dump(summary, f, indent=2)
 
     print("\n=== EXP13 FINAL RESULTS ===")
-    print(f"Test Top-1 Accuracy:  {evaluation['top1_accuracy']:.2f}% (EXP11: {exp11_top1:.2f}%, Diff: {diff_top1:+.2f} pp)")
-    print(f"Test Top-3 Accuracy:  {evaluation['top3_accuracy']:.2f}% (EXP11: {exp11_top3:.2f}%, Diff: {diff_top3:+.2f} pp)")
-    print(f"Test Top-5 Accuracy:  {evaluation['top5_accuracy']:.2f}% (EXP11: {exp11_top5:.2f}%, Diff: {diff_top5:+.2f} pp)")
-    print(f"Test Macro F1 Score:  {evaluation['macro_f1']:.2f}% (EXP11: {exp11_macro_f1:.2f}%, Diff: {diff_macro_f1:+.2f} pp)")
+    print(
+        f"Test Top-1 Accuracy:  {evaluation['top1_accuracy']:.2f}% (EXP11: {exp11_top1:.2f}%, Diff: {diff_top1:+.2f} pp)"
+    )
+    print(
+        f"Test Top-3 Accuracy:  {evaluation['top3_accuracy']:.2f}% (EXP11: {exp11_top3:.2f}%, Diff: {diff_top3:+.2f} pp)"
+    )
+    print(
+        f"Test Top-5 Accuracy:  {evaluation['top5_accuracy']:.2f}% (EXP11: {exp11_top5:.2f}%, Diff: {diff_top5:+.2f} pp)"
+    )
+    print(
+        f"Test Macro F1 Score:  {evaluation['macro_f1']:.2f}% (EXP11: {exp11_macro_f1:.2f}%, Diff: {diff_macro_f1:+.2f} pp)"
+    )
     print(f"Decision: {summary['decision']}")
 
 

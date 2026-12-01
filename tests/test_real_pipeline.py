@@ -1,11 +1,14 @@
 import unittest
 from pathlib import Path
+from unittest import mock
+
 from fastapi.testclient import TestClient
 
-from signbridge.language.qwen_service import QwenLanguageService
 from signbridge.language.groq_service import GroqLanguageService
+from signbridge.language.qwen_service import QwenLanguageService
 from signbridge.tts.service import KokoroTTSService
 from signbridge.web.app import app
+
 
 class TestRealSignBridgePipeline(unittest.TestCase):
     @classmethod
@@ -37,7 +40,9 @@ class TestRealSignBridgePipeline(unittest.TestCase):
         self.assertIsNotNone(res["audio_url"], "Audio URL is missing.")
         self.assertTrue(res["duration_s"] > 0, "Audio duration is 0.")
         self.assertTrue(res["latency_ms"] > 0, "TTS latency was not measured.")
-        print(f"\n[TEST 3] Kokoro TTS Output URL: {res['audio_url']} (Duration: {res['duration_s']}s, Latency: {res['latency_ms']}ms)")
+        print(
+            f"\n[TEST 3] Kokoro TTS Output URL: {res['audio_url']} (Duration: {res['duration_s']}s, Latency: {res['latency_ms']}ms)"
+        )
 
     def test_4_duplicate_speech_caching(self):
         """Verify identical speech request reuses cached audio."""
@@ -96,10 +101,13 @@ class TestRealSignBridgePipeline(unittest.TestCase):
     def test_8_tts_unavailable_handling(self):
         """Verify system handles TTS unavailability gracefully without mock audio."""
         fake_tts = KokoroTTSService(model_dir=Path("/invalid/path"))
-        res = fake_tts.speak("Hello")
+        # No local model and no network: the cloud fallback must fail cleanly too
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("offline")):
+            res = fake_tts.speak("Hello")
         self.assertFalse(res["success"])
         self.assertIsNotNone(res["error"])
         print(f"\n[TEST 8] Unavailable TTS Error Handling Verified: {res['error']}")
+
 
 if __name__ == "__main__":
     unittest.main()

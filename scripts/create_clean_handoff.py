@@ -7,10 +7,9 @@ Never modifies or deletes the local developer workspace.
 """
 
 import argparse
-from pathlib import Path
 import shutil
 import zipfile
-
+from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -82,9 +81,7 @@ def should_include(rel_path: Path) -> bool:
         return False
     if rel_path.suffix == ".wav" and "/static/audio/" in f"/{posix}":
         return False
-    if rel_path.suffix in {".pyc", ".pyo", ".log"}:
-        return False
-    return True
+    return rel_path.suffix not in {".pyc", ".pyo", ".log"}
 
 
 def build_clean_bundle(output_path: Path, as_zip: bool = True) -> dict:

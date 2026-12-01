@@ -1,7 +1,9 @@
 import json
 from pathlib import Path
-from typing import List, Dict, Any, Tuple, Optional, Union
+from typing import Any
+
 import numpy as np
+
 
 class FingerspellingDecoder:
     """
@@ -9,16 +11,16 @@ class FingerspellingDecoder:
     Supports CTC greedy search, confidence estimation, and prediction stability analysis.
     """
 
-    def __init__(self, vocab_path: Optional[Union[str, Path]] = None, blank_idx: int = 59):
+    def __init__(self, vocab_path: str | Path | None = None, blank_idx: int = 59):
         if vocab_path is None:
             vocab_path = Path(__file__).resolve().parent / "character_to_prediction_index.json"
-        
+
         self.vocab_path = Path(vocab_path)
-        with open(self.vocab_path, "r") as f:
-            self.char_to_index: Dict[str, int] = json.load(f)
+        with open(self.vocab_path) as f:
+            self.char_to_index: dict[str, int] = json.load(f)
 
         self.blank_idx = blank_idx
-        self.index_to_char: Dict[int, str] = {idx: char for char, idx in self.char_to_index.items()}
+        self.index_to_char: dict[int, str] = {idx: char for char, idx in self.char_to_index.items()}
         self.index_to_char[self.blank_idx] = ""  # CTC blank token
 
     def softmax(self, logits: np.ndarray) -> np.ndarray:
@@ -31,14 +33,14 @@ class FingerspellingDecoder:
         self,
         logits: np.ndarray,
         min_char_prob: float = 0.25,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Perform Connectionist Temporal Classification (CTC) greedy decoding.
-        
+
         Args:
             logits: Array of shape (L, 60) or (1, L, 60) representing frame logits.
             min_char_prob: Minimum confidence threshold for emitting a character.
-            
+
         Returns:
             Dictionary containing:
                 - text: The decoded character string.
@@ -51,7 +53,12 @@ class FingerspellingDecoder:
 
         # ishara_v1.tflite outputs already-normalized softmax/one-hot probabilities;
         # avoid applying softmax a second time if rows already sum to ~1 in [0, 1].
-        if logits.size > 0 and np.all(logits >= -1e-4) and np.all(logits <= 1.0001) and np.allclose(logits.sum(axis=-1), 1.0, atol=1e-2):
+        if (
+            logits.size > 0
+            and np.all(logits >= -1e-4)
+            and np.all(logits <= 1.0001)
+            and np.allclose(logits.sum(axis=-1), 1.0, atol=1e-2)
+        ):
             probs = logits
         else:
             probs = self.softmax(logits)  # (L, C)
@@ -63,27 +70,28 @@ class FingerspellingDecoder:
         margins = sorted_probs[:, -1] - sorted_probs[:, -2]
         mean_margin = float(np.mean(margins)) if len(margins) > 0 else 0.0
 
-        decoded_chars: List[Dict[str, Any]] = []
-        raw_char_list: List[str] = []
-        confidences: List[float] = []
+        decoded_chars: list[dict[str, Any]] = []
+        raw_char_list: list[str] = []
+        confidences: list[float] = []
 
         prev_idx = -1
         for t, (idx, prob) in enumerate(zip(best_indices, best_probs)):
             idx = int(idx)
             prob = float(prob)
 
-            if idx != prev_idx:
-                if idx != self.blank_idx and prob >= min_char_prob:
-                    ch = self.index_to_char.get(idx, "")
-                    if ch:
-                        decoded_chars.append({
+            if idx != prev_idx and idx != self.blank_idx and prob >= min_char_prob:
+                ch = self.index_to_char.get(idx, "")
+                if ch:
+                    decoded_chars.append(
+                        {
                             "char": ch,
                             "index": idx,
                             "prob": prob,
                             "frame": t,
-                        })
-                        raw_char_list.append(ch)
-                        confidences.append(prob)
+                        }
+                    )
+                    raw_char_list.append(ch)
+                    confidences.append(prob)
             prev_idx = idx
 
         assembled_text = "".join(raw_char_list)
@@ -128,4 +136,3 @@ class FingerspellingDecoder:
             return 1.0 if len(prediction) == 0 else 0.0
         D = FingerspellingDecoder.calculate_levenshtein(ground_truth, prediction)
         return max(0.0, (N - D) / N)
-

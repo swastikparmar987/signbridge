@@ -14,7 +14,6 @@ Scales acquisition across MS-ASL TRAIN entries with enhanced resilience:
 """
 
 import argparse
-import csv
 import json
 import logging
 import os
@@ -26,9 +25,8 @@ import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any
 
-import cv2
 import numpy as np
 import pandas as pd
 import torch
@@ -39,9 +37,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from signbridge.inference.model import BiGRUAttentionPoolingClassifier, GRUClassifier
 from signbridge.preprocessing.landmarks import extract_hand_sequence
 from signbridge.preprocessing.normalize import normalize_sequence
-from signbridge.inference.model import GRUClassifier, BiGRUAttentionPoolingClassifier
 
 # Global flag for graceful shutdown
 SHUTDOWN_REQUESTED = False
@@ -113,7 +111,7 @@ MANIFEST_COLUMNS = [
 ]
 
 
-def classify_youtube_error(err_msg: str) -> Tuple[str, str]:
+def classify_youtube_error(err_msg: str) -> tuple[str, str]:
     """
     Classify yt-dlp / YouTube errors into (download_status, failure_reason).
     Returns status in ('unavailable', 'bot_challenge', 'transient_error', 'download_error').
@@ -176,8 +174,8 @@ def classify_youtube_error(err_msg: str) -> Tuple[str, str]:
 
 
 def get_cookie_options(
-    cookies_file: Optional[str] = None,
-    cookies_from_browser: Optional[str] = None,
+    cookies_file: str | None = None,
+    cookies_from_browser: str | None = None,
 ) -> dict:
     """Safely build yt-dlp cookie options from CLI parameters or environment variables."""
     opts = {}
@@ -196,10 +194,10 @@ def get_cookie_options(
 
 
 def build_ydl_opts(
-    temp_template: Optional[str] = None,
-    download_ranges: Optional[Any] = None,
-    cookies_file: Optional[str] = None,
-    cookies_from_browser: Optional[str] = None,
+    temp_template: str | None = None,
+    download_ranges: Any | None = None,
+    cookies_file: str | None = None,
+    cookies_from_browser: str | None = None,
     socket_timeout: int = 25,
 ) -> dict:
     """Build yt-dlp options dictionary with custom headers and client settings."""
@@ -233,16 +231,16 @@ def build_ydl_opts(
 class ManifestManager:
     """Manages atomic, thread-safe, and crash-resilient manifest reading/writing."""
 
-    def __init__(self, dl_path: Path, prep_path: Path, entry_lookup: Dict[Tuple, str], logger: logging.Logger):
+    def __init__(self, dl_path: Path, prep_path: Path, entry_lookup: dict[tuple, str], logger: logging.Logger):
         self.dl_path = dl_path
         self.prep_path = prep_path
         self.entry_lookup = entry_lookup
         self.logger = logger
-        self.records: Dict[str, Dict[str, Any]] = {}
-        self.unavailable_urls: Dict[str, str] = {}
+        self.records: dict[str, dict[str, Any]] = {}
+        self.unavailable_urls: dict[str, str] = {}
         self._load_existing()
 
-    def _get_key(self, row: Dict[str, Any]) -> Tuple:
+    def _get_key(self, row: dict[str, Any]) -> tuple:
         u = str(row.get("url", row.get("youtube_url", ""))).strip()
         if not u.startswith("http"):
             u = "https://" + u
@@ -266,7 +264,11 @@ class ManifestManager:
                         dl_st = str(d.get("download_status", ""))
                         f_reason = str(d.get("failure_reason", ""))
                         # Reclassify existing error statuses with refined error parser
-                        if dl_st in ["download_error", "bot_challenge", "transient_error", "unavailable"] and f_reason and f_reason != "nan":
+                        if (
+                            dl_st in ["download_error", "bot_challenge", "transient_error", "unavailable"]
+                            and f_reason
+                            and f_reason != "nan"
+                        ):
                             new_st, new_reason = classify_youtube_error(f_reason)
                             d["download_status"] = new_st
                             d["failure_reason"] = new_reason
@@ -296,7 +298,9 @@ class ManifestManager:
             except Exception as e:
                 self.logger.warning(f"Error reading existing preprocessing manifest: {e}")
 
-        self.logger.info(f"Loaded {len(self.records)} existing records and {len(self.unavailable_urls)} known unavailable URLs.")
+        self.logger.info(
+            f"Loaded {len(self.records)} existing records and {len(self.unavailable_urls)} known unavailable URLs."
+        )
 
     def is_completed(self, sample_id: str, landmarks_dir: Path) -> bool:
         """
@@ -316,7 +320,7 @@ class ManifestManager:
                 return True
         return False
 
-    def update_record(self, sample_id: str, data: Dict[str, Any]):
+    def update_record(self, sample_id: str, data: dict[str, Any]):
         if sample_id in self.records:
             self.records[sample_id].update(data)
         else:
@@ -356,11 +360,11 @@ class ManifestManager:
 def download_raw_video(
     url: str,
     raw_dir: Path,
-    cookies_file: Optional[str] = None,
-    cookies_from_browser: Optional[str] = None,
+    cookies_file: str | None = None,
+    cookies_from_browser: str | None = None,
     max_retries: int = 3,
     request_delay: float = 0.5,
-) -> Tuple[Optional[Path], str, Optional[str]]:
+) -> tuple[Path | None, str, str | None]:
     """
     Download full raw video for multi-clip reuse with retries.
     Returns (raw_path, download_status, failure_reason).
@@ -405,7 +409,7 @@ def download_raw_video(
             if status == "unavailable":
                 return None, "unavailable", reason
             if attempt < max_retries and status in ["transient_error", "bot_challenge"]:
-                backoff = 2 ** attempt
+                backoff = 2**attempt
                 time.sleep(backoff)
                 continue
             return None, status, reason
@@ -418,20 +422,32 @@ def download_raw_video(
     return None, last_status, last_reason
 
 
-def cut_clip_from_raw(raw_path: Path, start_time: float, end_time: float, clip_output_path: Path) -> Tuple[bool, Optional[str]]:
+def cut_clip_from_raw(
+    raw_path: Path, start_time: float, end_time: float, clip_output_path: Path
+) -> tuple[bool, str | None]:
     """Cut clip from local raw video using ffmpeg."""
     duration = max(0.5, end_time - start_time)
     cmd = [
-        "ffmpeg", "-y",
-        "-ss", str(start_time),
-        "-t", str(duration),
-        "-i", str(raw_path),
-        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
-        "-c:a", "aac",
-        str(clip_output_path)
+        "ffmpeg",
+        "-y",
+        "-ss",
+        str(start_time),
+        "-t",
+        str(duration),
+        "-i",
+        str(raw_path),
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "22",
+        "-c:a",
+        "aac",
+        str(clip_output_path),
     ]
     try:
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=40)
+        res = subprocess.run(cmd, capture_output=True, timeout=40)
         if res.returncode == 0 and clip_output_path.exists() and clip_output_path.stat().st_size > 1024:
             return True, None
         return False, f"ffmpeg error: {res.stderr.decode()[:200]}"
@@ -446,11 +462,11 @@ def download_single_clip(
     clip_output_path: Path,
     raw_dir: Path,
     timeout_sec: int = 40,
-    cookies_file: Optional[str] = None,
-    cookies_from_browser: Optional[str] = None,
+    cookies_file: str | None = None,
+    cookies_from_browser: str | None = None,
     max_retries: int = 3,
     request_delay: float = 0.5,
-) -> Tuple[str, str, Optional[str]]:
+) -> tuple[str, str, str | None]:
     """
     Download and trim a single clip with retries and error classification.
     Returns (download_status, clip_status, failure_reason).
@@ -484,12 +500,21 @@ def download_single_clip(
             if matching_files and matching_files[0].exists() and matching_files[0].stat().st_size > 1024:
                 temp_file = matching_files[0]
                 cmd = [
-                    "ffmpeg", "-y", "-i", str(temp_file),
-                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
-                    "-c:a", "aac",
-                    str(clip_output_path)
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    str(temp_file),
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-crf",
+                    "22",
+                    "-c:a",
+                    "aac",
+                    str(clip_output_path),
                 ]
-                res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
+                res = subprocess.run(cmd, capture_output=True, timeout=timeout_sec)
                 temp_file.unlink(missing_ok=True)
                 if res.returncode == 0 and clip_output_path.exists() and clip_output_path.stat().st_size > 1024:
                     return "success", "success", None
@@ -501,7 +526,7 @@ def download_single_clip(
             if status == "unavailable":
                 return "unavailable", "skipped", reason
             if attempt < max_retries and status in ["transient_error", "bot_challenge"]:
-                backoff = 2 ** attempt
+                backoff = 2**attempt
                 time.sleep(backoff)
                 continue
             break
@@ -535,7 +560,7 @@ def preprocess_clip(
     landmark_path: Path,
     gru_model: nn.Module,
     bigru_model: nn.Module,
-) -> Tuple[str, int, str, str, bool, Optional[str]]:
+) -> tuple[str, int, str, str, bool, str | None]:
     """
     Run SignBridge MediaPipe extraction & normalization.
     Returns (status, detected_frames, shape_str, dtype_str, is_compatible, failure_reason).
@@ -549,7 +574,14 @@ def preprocess_clip(
         features = norm_seq.reshape(32, 126).astype(np.float32)
 
         if np.isnan(features).any() or np.isinf(features).any():
-            return "invalid_tensor", detected_frames, str(features.shape), str(features.dtype), False, "Tensor contains NaN or Inf"
+            return (
+                "invalid_tensor",
+                detected_frames,
+                str(features.shape),
+                str(features.dtype),
+                False,
+                "Tensor contains NaN or Inf",
+            )
 
         tmp_landmark_path = landmark_path.with_suffix(".tmp.npy")
         np.save(tmp_landmark_path, features)
@@ -560,11 +592,7 @@ def preprocess_clip(
             out1 = gru_model(tensor_input)
             out2 = bigru_model(tensor_input)
 
-        is_compatible = (
-            features.shape == (32, 126)
-            and out1.shape == (1, 2731)
-            and out2.shape == (1, 2731)
-        )
+        is_compatible = features.shape == (32, 126) and out1.shape == (1, 2731) and out2.shape == (1, 2731)
 
         status = "success" if detected_frames > 0 else "no_hands_detected"
         reason = "" if status == "success" else "Zero hand landmarks detected in video"
@@ -577,7 +605,7 @@ def preprocess_clip(
 
 def process_url_group(
     url: str,
-    entries: List[Tuple[int, Dict[str, Any]]],
+    entries: list[tuple[int, dict[str, Any]]],
     clips_dir: Path,
     raw_dir: Path,
     landmarks_dir: Path,
@@ -585,11 +613,11 @@ def process_url_group(
     gru_model: nn.Module,
     bigru_model: nn.Module,
     logger: logging.Logger,
-    cookies_file: Optional[str] = None,
-    cookies_from_browser: Optional[str] = None,
+    cookies_file: str | None = None,
+    cookies_from_browser: str | None = None,
     max_retries: int = 3,
     request_delay: float = 0.5,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Process all clips belonging to a single YouTube URL."""
     clean_v_url = clean_url(url)
     results = []
@@ -633,7 +661,7 @@ def process_url_group(
     if not uncompleted:
         return results
 
-    raw_video_path: Optional[Path] = None
+    raw_video_path: Path | None = None
     is_multi_clip = len(uncompleted) > 1
 
     if is_multi_clip:
@@ -783,11 +811,26 @@ def run_scaling():
     parser.add_argument("--workers", type=int, default=2, help="Number of concurrent worker threads (default: 2)")
     parser.add_argument("--report-interval", type=int, default=20, help="Log progress every N samples")
     parser.add_argument("--cookies-file", type=str, default=None, help="Path to Netscape cookies text file")
-    parser.add_argument("--cookies-from-browser", type=str, default=None, help="Browser name for yt-dlp cookies (e.g. chrome, firefox)")
-    parser.add_argument("--delay", type=float, default=0.5, help="Pause between YouTube requests in seconds (default: 0.5)")
-    parser.add_argument("--max-retries", type=int, default=3, help="Max retries for recoverable YouTube errors (default: 3)")
-    parser.add_argument("--retry-failed-only", action="store_true", help="Filter target queue to only previously failed/unsuccessful samples")
-    parser.add_argument("--sample-ids", type=str, default=None, help="Comma-separated list or file path containing explicit sample_ids to process")
+    parser.add_argument(
+        "--cookies-from-browser", type=str, default=None, help="Browser name for yt-dlp cookies (e.g. chrome, firefox)"
+    )
+    parser.add_argument(
+        "--delay", type=float, default=0.5, help="Pause between YouTube requests in seconds (default: 0.5)"
+    )
+    parser.add_argument(
+        "--max-retries", type=int, default=3, help="Max retries for recoverable YouTube errors (default: 3)"
+    )
+    parser.add_argument(
+        "--retry-failed-only",
+        action="store_true",
+        help="Filter target queue to only previously failed/unsuccessful samples",
+    )
+    parser.add_argument(
+        "--sample-ids",
+        type=str,
+        default=None,
+        help="Comma-separated list or file path containing explicit sample_ids to process",
+    )
     args = parser.parse_args()
 
     ms_asl_root = PROJECT_ROOT / "dataset" / "MS_ASL"
@@ -815,7 +858,7 @@ def run_scaling():
         logger.error("Missing required metadata. Run scripts/analyze_msasl_overlap.py first.")
         sys.exit(1)
 
-    with open(matching_json_path, "r", encoding="utf-8") as f:
+    with open(matching_json_path, encoding="utf-8") as f:
         all_entries = json.load(f)
 
     overlap_df = pd.read_csv(overlap_csv_path)
@@ -847,13 +890,13 @@ def run_scaling():
     bigru_model.eval()
 
     # Parse targeted sample IDs if specified
-    explicit_sample_ids: Optional[Set[str]] = None
+    explicit_sample_ids: set[str] | None = None
     if args.sample_ids:
         if Path(args.sample_ids).exists():
-            with open(args.sample_ids, "r", encoding="utf-8") as f:
-                explicit_sample_ids = set(line.strip() for line in f if line.strip())
+            with open(args.sample_ids, encoding="utf-8") as f:
+                explicit_sample_ids = {line.strip() for line in f if line.strip()}
         else:
-            explicit_sample_ids = set(s.strip() for s in args.sample_ids.split(",") if s.strip())
+            explicit_sample_ids = {s.strip() for s in args.sample_ids.split(",") if s.strip()}
         logger.info(f"Targeting {len(explicit_sample_ids)} explicit sample IDs for processing.")
 
     # Filter target candidate entries
@@ -874,7 +917,7 @@ def run_scaling():
         candidate_entries.append((idx, e))
 
     if args.max_samples and len(candidate_entries) > args.max_samples:
-        candidate_entries = candidate_entries[:args.max_samples]
+        candidate_entries = candidate_entries[: args.max_samples]
 
     logger.info(f"Queued {len(candidate_entries)} uncompleted samples for processing/retry.")
 
@@ -884,7 +927,9 @@ def run_scaling():
 
     logger.info(f"Clustered queued samples into {len(url_to_entries)} unique YouTube URLs.")
 
-    already_completed = sum(1 for idx in range(total_target) if manifest.is_completed(f"msasl_train_{idx:05d}", landmarks_dir))
+    already_completed = sum(
+        1 for idx in range(total_target) if manifest.is_completed(f"msasl_train_{idx:05d}", landmarks_dir)
+    )
     logger.info(f"Already completed & validated in manifests: {already_completed} samples.")
 
     processed_count = 0
@@ -940,8 +985,8 @@ def run_scaling():
                 bot_err = sum(1 for r in records if r.get("download_status") == "bot_challenge")
                 transient_err = sum(1 for r in records if r.get("download_status") == "transient_error")
                 dl_err = sum(1 for r in records if r.get("download_status") == "download_error")
-                clipped = sum(1 for r in records if r.get("clip_status") == "success")
-                prep_ok = sum(1 for r in records if r.get("preprocessing_status") == "success")
+                sum(1 for r in records if r.get("clip_status") == "success")
+                sum(1 for r in records if r.get("preprocessing_status") == "success")
                 valid_tensors = sum(1 for r in records if r.get("is_pipeline_compatible") is True)
 
                 logger.info(
@@ -961,14 +1006,14 @@ def run_scaling():
     bot_challenges = sum(1 for r in records if r.get("download_status") == "bot_challenge")
     transient_errors = sum(1 for r in records if r.get("download_status") == "transient_error")
     dl_errors = sum(1 for r in records if r.get("download_status") == "download_error")
-    clipped = sum(1 for r in records if r.get("clip_status") == "success")
+    sum(1 for r in records if r.get("clip_status") == "success")
     prep_success = sum(1 for r in records if r.get("preprocessing_status") == "success")
     media_pipe_fails = sum(1 for r in records if r.get("preprocessing_status") == "no_hands_detected")
     valid_tensors = sum(1 for r in records if r.get("is_pipeline_compatible") is True)
 
     successful_records = [r for r in records if r.get("is_pipeline_compatible") is True]
-    unique_signers = len(set(r["signer_id"] for r in successful_records))
-    classes_represented = len(set(r["asl_citizen_class"] for r in successful_records))
+    unique_signers = len({r["signer_id"] for r in successful_records})
+    classes_represented = len({r["asl_citizen_class"] for r in successful_records})
 
     failure_reasons = Counter(r.get("failure_reason", "") for r in records if r.get("failure_reason"))
 
@@ -986,17 +1031,25 @@ def run_scaling():
     logger.info("=" * 66)
     logger.info(f"1. Total manifest records tracked:           {total_records}")
     logger.info(f"2. Samples processed in this run:             {processed_count}")
-    logger.info(f"3. Successfully downloaded & clipped:         {dl_success} ({dl_success/total_records*100:.1f}%)")
-    logger.info(f"4. Confirmed unavailable / private / deleted: {unavail} ({unavail/total_records*100:.1f}%)")
-    logger.info(f"5. Bot challenges / sign-in blocked:          {bot_challenges} ({bot_challenges/total_records*100:.1f}%)")
-    logger.info(f"6. Transient network / rate limit errors:     {transient_errors} ({transient_errors/total_records*100:.1f}%)")
-    logger.info(f"7. Other download errors:                     {dl_errors} ({dl_errors/total_records*100:.1f}%)")
+    logger.info(f"3. Successfully downloaded & clipped:         {dl_success} ({dl_success / total_records * 100:.1f}%)")
+    logger.info(f"4. Confirmed unavailable / private / deleted: {unavail} ({unavail / total_records * 100:.1f}%)")
+    logger.info(
+        f"5. Bot challenges / sign-in blocked:          {bot_challenges} ({bot_challenges / total_records * 100:.1f}%)"
+    )
+    logger.info(
+        f"6. Transient network / rate limit errors:     {transient_errors} ({transient_errors / total_records * 100:.1f}%)"
+    )
+    logger.info(f"7. Other download errors:                     {dl_errors} ({dl_errors / total_records * 100:.1f}%)")
     logger.info(f"8. Successfully preprocessed:                 {prep_success}")
     logger.info(f"9. MediaPipe failures (0 hands detected):     {media_pipe_fails}")
-    logger.info(f"10. Valid (32, 126) float32 tensors:          {valid_tensors} ({valid_tensors/total_records*100:.1f}%)")
+    logger.info(
+        f"10. Valid (32, 126) float32 tensors:          {valid_tensors} ({valid_tensors / total_records * 100:.1f}%)"
+    )
     logger.info(f"11. Unique MS-ASL signers acquired:           {unique_signers}")
     logger.info(f"12. ASL Citizen classes represented:          {classes_represented} / 646")
-    logger.info(f"13. Detected-frame statistics:                mean={mean_det_frames:.1f}, median={median_det_frames:.1f} / 32")
+    logger.info(
+        f"13. Detected-frame statistics:                mean={mean_det_frames:.1f}, median={median_det_frames:.1f} / 32"
+    )
     logger.info(f"14. Classes with >= 5 successful samples:     {cls_ge_5} / {classes_represented}")
     logger.info(f"15. Classes with >= 10 successful samples:    {cls_ge_10} / {classes_represented}")
     logger.info(f"16. Classes with >= 20 successful samples:    {cls_ge_20} / {classes_represented}")

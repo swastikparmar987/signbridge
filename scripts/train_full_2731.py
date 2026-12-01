@@ -12,11 +12,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-import torch
 
 from signbridge.training.config import get_full_experiment_config
-from signbridge.training.train import run_full_training
 from signbridge.training.evaluate import evaluate_full_model
+from signbridge.training.train import run_full_training
 
 
 def main():
@@ -42,7 +41,7 @@ def main():
     # 2. Evaluate best checkpoint on untouched 32,941-sample test set
     best_ckpt = Path(train_result["checkpoint_path"])
     print("\n" + "=" * 80)
-    print(f"🧪 EVALUATING BEST CHECKPOINT ON UNTOUCHED TEST SET (32,941 SAMPLES)...")
+    print("🧪 EVALUATING BEST CHECKPOINT ON UNTOUCHED TEST SET (32,941 SAMPLES)...")
     print(f"   Checkpoint: {best_ckpt}")
     print("=" * 80)
 
@@ -77,7 +76,9 @@ def main():
     baseline_top1 = 34.84
     baseline_top5 = 61.54
     new_top1 = eval_result["top1_accuracy"]
-    new_top5 = eval_result["test_top5_accuracy"] if "test_top5_accuracy" in eval_result else eval_result["top5_accuracy"]
+    new_top5 = (
+        eval_result["test_top5_accuracy"] if "test_top5_accuracy" in eval_result else eval_result["top5_accuracy"]
+    )
     delta_top1 = new_top1 - baseline_top1
     delta_top5 = new_top5 - baseline_top5
 

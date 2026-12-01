@@ -1,5 +1,5 @@
 from .manager import PersonalizationManager
-from .models import PersonalSignSample, PersonalSignPrototype, PersonalizationConfig
+from .models import PersonalizationConfig, PersonalSignPrototype, PersonalSignSample
 
 __all__ = [
     "PersonalizationManager",

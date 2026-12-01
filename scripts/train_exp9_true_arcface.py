@@ -14,7 +14,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from signbridge.inference.model import BiGRUArcFaceClassifier
-from signbridge.training.config import AugmentationConfig, FULL_OUTPUT_DIR, get_device, load_full_glosses, set_seed
+from signbridge.training.config import FULL_OUTPUT_DIR, AugmentationConfig, get_device, load_full_glosses, set_seed
 from signbridge.training.dataset import create_full_dataloaders
 from signbridge.training.evaluate import evaluate_full_model
 from signbridge.training.metrics import compute_topk_accuracies
@@ -72,9 +72,7 @@ def main():
         temporal_speed_range=(0.95, 1.05),
         temporal_jitter_frames=1,
     )
-    train_loader, val_loader, _, _ = create_full_dataloaders(
-        batch_size=128, augmentation_config=aug, seed=42
-    )
+    train_loader, val_loader, _, _ = create_full_dataloaders(batch_size=128, augmentation_config=aug, seed=42)
     baseline = torch.load(BASELINE, map_location=device)
     model = BiGRUArcFaceClassifier(
         input_size=baseline["input_size"],

@@ -1,26 +1,22 @@
-import os
 import sys
-import time
-import json
 from pathlib import Path
+
 import numpy as np
-import pandas as pd
 import torch
 import torch.nn as nn
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR
-from tqdm import tqdm
 
 PROJECT_ROOT = Path("/Users/pro/Desktop/projects/signbridge")
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from signbridge.inference.model import Exp11AdapterClassifier, BiGRUArcFaceClassifier
+from signbridge.inference.model import BiGRUArcFaceClassifier, Exp11AdapterClassifier
 from signbridge.training.dataset import create_exp15_dataloaders
-from signbridge.training.config import load_full_glosses
 
 EXP14C_CKPT_PATH = PROJECT_ROOT / "trained_models" / "full_2731" / "exp14c_combined" / "best_model.pth"
 EXP15_OUTPUT_DIR = PROJECT_ROOT / "trained_models" / "full_2731" / "exp15_body_aware"
 EXP15_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
 
 def verify_and_init_exp15_model(device: torch.device) -> Exp11AdapterClassifier:
     print("\n=== STAGE 0: ZERO-DRIFT INITIALIZATION & VERIFICATION ===", flush=True)
@@ -32,11 +28,7 @@ def verify_and_init_exp15_model(device: torch.device) -> Exp11AdapterClassifier:
 
     # 1. Instantiate baseline EXP14-C model (261D)
     backbone_14c = BiGRUArcFaceClassifier(
-        input_size=126,
-        hidden_size=256,
-        num_layers=2,
-        num_classes=2731,
-        dropout_p=0.3
+        input_size=126, hidden_size=256, num_layers=2, num_classes=2731, dropout_p=0.3
     ).to(device)
     model_14c = Exp11AdapterClassifier(backbone=backbone_14c, input_size=261, adapter_output_size=126).to(device)
     model_14c.load_state_dict(exp14c_ckpt["model_state_dict"])
@@ -44,16 +36,14 @@ def verify_and_init_exp15_model(device: torch.device) -> Exp11AdapterClassifier:
 
     # 2. Instantiate EXP15 model (292D)
     backbone_15 = BiGRUArcFaceClassifier(
-        input_size=126,
-        hidden_size=256,
-        num_layers=2,
-        num_classes=2731,
-        dropout_p=0.3
+        input_size=126, hidden_size=256, num_layers=2, num_classes=2731, dropout_p=0.3
     ).to(device)
     model_15 = Exp11AdapterClassifier(backbone=backbone_15, input_size=292, adapter_output_size=126).to(device)
 
     # Copy backbone weights directly
-    backbone_weights = {k.replace("backbone.", ""): v for k, v in exp14c_ckpt["model_state_dict"].items() if k.startswith("backbone.")}
+    backbone_weights = {
+        k.replace("backbone.", ""): v for k, v in exp14c_ckpt["model_state_dict"].items() if k.startswith("backbone.")
+    }
     model_15.backbone.load_state_dict(backbone_weights)
 
     # Initialize adapter weights: W[:, :261] = EXP14-C adapter, W[:, 261:] = 0, bias = EXP14-C bias
@@ -84,6 +74,7 @@ def verify_and_init_exp15_model(device: torch.device) -> Exp11AdapterClassifier:
 
     return model_15
 
+
 def evaluate_model(model: nn.Module, data_loader, device: torch.device):
     model.eval()
     correct_top1 = 0
@@ -99,7 +90,7 @@ def evaluate_model(model: nn.Module, data_loader, device: torch.device):
             labels = labels.to(device)
 
             logits = model(features)
-            
+
             # Top-1
             _, pred_top1 = torch.max(logits, dim=1)
             correct_top1 += (pred_top1 == labels).sum().item()
@@ -117,6 +108,7 @@ def evaluate_model(model: nn.Module, data_loader, device: torch.device):
 
     return top1_acc, top5_acc, np.array(all_preds), np.array(all_labels)
 
+
 def train_exp15():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}", flush=True)
@@ -131,7 +123,10 @@ def train_exp15():
         num_workers=4,
         seed=42,
     )
-    print(f"Train samples: {len(train_loader.dataset)} | Val samples: {len(val_loader.dataset)} | Test samples: {len(test_loader.dataset)}", flush=True)
+    print(
+        f"Train samples: {len(train_loader.dataset)} | Val samples: {len(val_loader.dataset)} | Test samples: {len(test_loader.dataset)}",
+        flush=True,
+    )
 
     criterion = nn.CrossEntropyLoss()
 
@@ -168,7 +163,10 @@ def train_exp15():
         epoch_loss = running_loss / len(train_loader.dataset)
         val_top1, val_top5, _, _ = evaluate_model(model, val_loader, device)
 
-        print(f"[Stage 1 - Epoch {epoch}/5] Loss: {epoch_loss:.4f} | Val Top-1: {val_top1:.2f}% | Val Top-5: {val_top5:.2f}%", flush=True)
+        print(
+            f"[Stage 1 - Epoch {epoch}/5] Loss: {epoch_loss:.4f} | Val Top-1: {val_top1:.2f}% | Val Top-5: {val_top5:.2f}%",
+            flush=True,
+        )
 
         if val_top1 > best_val_top1:
             best_val_top1 = val_top1
@@ -210,7 +208,10 @@ def train_exp15():
         epoch_loss = running_loss / len(train_loader.dataset)
         val_top1, val_top5, _, _ = evaluate_model(model, val_loader, device)
 
-        print(f"[Stage 2 - Epoch {epoch}/25] Loss: {epoch_loss:.4f} | Val Top-1: {val_top1:.2f}% | Val Top-5: {val_top5:.2f}%", flush=True)
+        print(
+            f"[Stage 2 - Epoch {epoch}/25] Loss: {epoch_loss:.4f} | Val Top-1: {val_top1:.2f}% | Val Top-5: {val_top5:.2f}%",
+            flush=True,
+        )
 
         if val_top1 > best_val_top1:
             best_val_top1 = val_top1
@@ -233,6 +234,7 @@ def train_exp15():
     # Save predictions
     np.save(EXP15_OUTPUT_DIR / "test_preds.npy", test_preds)
     np.save(EXP15_OUTPUT_DIR / "test_labels.npy", test_labels)
+
 
 if __name__ == "__main__":
     train_exp15()

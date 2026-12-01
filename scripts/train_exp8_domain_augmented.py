@@ -6,8 +6,6 @@ import sys
 import time
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
 import torch
 import torch.nn as nn
 
@@ -17,9 +15,8 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from signbridge.inference.model import BiGRUArcFaceClassifier
 from signbridge.training.config import (
-    AugmentationConfig,
     FULL_OUTPUT_DIR,
-    SPLITS_DIR,
+    AugmentationConfig,
     get_device,
     load_full_glosses,
     set_seed,
@@ -28,7 +25,6 @@ from signbridge.training.dataset import create_full_dataloaders
 from signbridge.training.evaluate import evaluate_full_model
 from signbridge.training.metrics import compute_topk_accuracies
 from signbridge.training.model import save_checkpoint
-
 
 BASELINE = PROJECT_ROOT / "trained_models" / "production" / "best_model.pth"
 OUTPUT_DIR = FULL_OUTPUT_DIR / "exp8_domain_augmented"
@@ -69,9 +65,10 @@ def validate(model, loader, criterion, device):
 
 
 def participant_metrics(checkpoint_path: Path, device: torch.device):
+    from torch.utils.data import DataLoader
+
     from signbridge.inference.model import load_signbridge_model
     from signbridge.training.dataset import ASLCitizenFullDataset
-    from torch.utils.data import DataLoader
 
     model, class_names, _ = load_signbridge_model(checkpoint_path, device=device)
     model.eval()
@@ -115,9 +112,7 @@ def main():
         frame_dropout_probability=0.04,
         landmark_dropout_probability=0.015,
     )
-    train_loader, val_loader, _, _ = create_full_dataloaders(
-        batch_size=128, augmentation_config=aug, seed=42
-    )
+    train_loader, val_loader, _, _ = create_full_dataloaders(batch_size=128, augmentation_config=aug, seed=42)
     checkpoint = torch.load(BASELINE, map_location=device)
     model = BiGRUArcFaceClassifier(
         input_size=checkpoint["input_size"],

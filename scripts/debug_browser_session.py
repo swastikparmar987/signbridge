@@ -4,6 +4,7 @@ import subprocess
 import time
 import urllib.request
 from pathlib import Path
+
 import websockets
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -25,6 +26,7 @@ cmd = [
 
 proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(2.0)
+
 
 async def run_debug():
     req = urllib.request.urlopen("http://127.0.0.1:9444/json/list")
@@ -53,21 +55,29 @@ async def run_debug():
         await asyncio.sleep(2.0)
 
         print("1. Clicking 'btn-start-camera'...", flush=True)
-        await ws.send(json.dumps({
-            "id": 10,
-            "method": "Runtime.evaluate",
-            "params": {"expression": "document.getElementById('btn-start-camera').click()"}
-        }))
+        await ws.send(
+            json.dumps(
+                {
+                    "id": 10,
+                    "method": "Runtime.evaluate",
+                    "params": {"expression": "document.getElementById('btn-start-camera').click()"},
+                }
+            )
+        )
 
         # Let camera run for 3 seconds so MediaPipe processes frames
         await asyncio.sleep(3.0)
 
         print("2. Clicking 'btn-capture-sign'...", flush=True)
-        await ws.send(json.dumps({
-            "id": 20,
-            "method": "Runtime.evaluate",
-            "params": {"expression": "document.getElementById('btn-capture-sign').click()"}
-        }))
+        await ws.send(
+            json.dumps(
+                {
+                    "id": 20,
+                    "method": "Runtime.evaluate",
+                    "params": {"expression": "document.getElementById('btn-capture-sign').click()"},
+                }
+            )
+        )
 
         # Wait 3 seconds for 2.0s capture + inference
         await asyncio.sleep(3.0)
@@ -85,11 +95,11 @@ async def run_debug():
           });
         })()
         """
-        await ws.send(json.dumps({
-            "id": 30,
-            "method": "Runtime.evaluate",
-            "params": {"expression": eval_pred, "returnByValue": True}
-        }))
+        await ws.send(
+            json.dumps(
+                {"id": 30, "method": "Runtime.evaluate", "params": {"expression": eval_pred, "returnByValue": True}}
+            )
+        )
 
         while True:
             try:
@@ -99,11 +109,12 @@ async def run_debug():
                     val = data.get("result", {}).get("result", {}).get("value")
                     print(f"\n🎯 Prediction Result: {val}", flush=True)
                     break
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 break
 
         await asyncio.sleep(1.0)
         log_task.cancel()
+
 
 try:
     asyncio.run(run_debug())

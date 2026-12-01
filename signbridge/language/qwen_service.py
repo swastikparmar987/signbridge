@@ -1,16 +1,16 @@
 import importlib.util
-import time
-import re
 import logging
-from typing import Dict, Any, Optional, List
+import re
+import time
+from typing import Any
 
 # Defer importing heavy transformers modules until local model loading is invoked
 TRANSFORMERS_AVAILABLE = (
-    importlib.util.find_spec("torch") is not None
-    and importlib.util.find_spec("transformers") is not None
+    importlib.util.find_spec("torch") is not None and importlib.util.find_spec("transformers") is not None
 )
 
 logger = logging.getLogger(__name__)
+
 
 class QwenLanguageService:
     """
@@ -18,7 +18,8 @@ class QwenLanguageService:
     Translates ASL Glosses into natural English without requiring external servers like Ollama
     or automatic large model downloads.
     """
-    def __init__(self, model_name: str = "Qwen/Qwen2.5-1.5B-Instruct", device: Optional[str] = None):
+
+    def __init__(self, model_name: str = "Qwen/Qwen2.5-1.5B-Instruct", device: str | None = None):
         self.model_name = model_name
         self.tokenizer = None
         self.model = None
@@ -27,6 +28,7 @@ class QwenLanguageService:
         self._is_initialized = False
         self._init_error = None
         from signbridge.language.asl_grammar import TRANSLATION_SYSTEM_PROMPT
+
         self.system_prompt = TRANSLATION_SYSTEM_PROMPT
 
         # Pre-compiled high-frequency ASL gloss to English mappings
@@ -48,7 +50,7 @@ class QwenLanguageService:
             "PLEASE HELP ME": "Please help me.",
             "ME LOVE YOU": "I love you.",
             "YES PLEASE": "Yes, please.",
-            "NO THANK YOU": "No, thank you."
+            "NO THANK YOU": "No, thank you.",
         }
 
     def load_model(self) -> bool:
@@ -71,10 +73,7 @@ class QwenLanguageService:
             self.tokenizer = AutoTokenizer.from_pretrained(self.model_name, local_files_only=True)
             dtype = torch.float16 if self.device == "mps" else torch.float32
             self.model = AutoModelForCausalLM.from_pretrained(
-                self.model_name,
-                torch_dtype=dtype,
-                device_map=self.device,
-                local_files_only=True
+                self.model_name, torch_dtype=dtype, device_map=self.device, local_files_only=True
             )
             self._is_initialized = True
             self._init_error = None
@@ -87,7 +86,7 @@ class QwenLanguageService:
     def is_available(self) -> bool:
         return True
 
-    def _rule_based_translation(self, glosses: List[str]) -> str:
+    def _rule_based_translation(self, glosses: list[str]) -> str:
         """Instant high-quality local rule-based ASL gloss to English translator."""
         clean_glosses = [g.strip().upper() for g in glosses if g.strip()]
         if not clean_glosses:
@@ -111,19 +110,13 @@ class QwenLanguageService:
             "WE": "we",
             "OUR": "our",
             "THEY": "they",
-            "THEIR": "their"
+            "THEIR": "their",
         }
 
-        verb_be_map = {
-            "AM": "am",
-            "IS": "is",
-            "ARE": "are",
-            "WAS": "was",
-            "WERE": "were"
-        }
+        verb_be_map = {"AM": "am", "IS": "is", "ARE": "are", "WAS": "was", "WERE": "were"}
 
         words = []
-        for i, g in enumerate(clean_glosses):
+        for _i, g in enumerate(clean_glosses):
             word = pronoun_map.get(g, verb_be_map.get(g, g.lower()))
             words.append(word)
 
@@ -140,10 +133,10 @@ class QwenLanguageService:
 
     def translate_glosses(
         self,
-        glosses: List[str],
-        hypotheses: Optional[List[List[Dict[str, Any]]]] = None,
-        non_manual: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        glosses: list[str],
+        hypotheses: list[list[dict[str, Any]]] | None = None,
+        non_manual: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """
         Translate a list of ASL glosses into a natural English sentence.
         Returns dict with 'english', 'latency_ms', 'status', and 'error'.
@@ -168,30 +161,22 @@ class QwenLanguageService:
                 "english": "",
                 "latency_ms": 0.0,
                 "status": "unavailable",
-                "error": self._init_error or f"Model {self.model_name} is unavailable"
+                "error": self._init_error or f"Model {self.model_name} is unavailable",
             }
 
         if self._is_initialized and self.model is not None:
             try:
                 user_prompt = build_translation_prompt(glosses, hypotheses=hypotheses, non_manual=non_manual)
-                messages = [
-                    {"role": "system", "content": self.system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ]
+                messages = [{"role": "system", "content": self.system_prompt}, {"role": "user", "content": user_prompt}]
                 prompt_text = self.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
                 inputs = self.tokenizer([prompt_text], return_tensors="pt").to(self.device)
 
                 with self._torch.no_grad():
-                    generated_ids = self.model.generate(
-                        **inputs,
-                        max_new_tokens=48,
-                        temperature=0.1,
-                        do_sample=False
-                    )
+                    generated_ids = self.model.generate(**inputs, max_new_tokens=48, temperature=0.1, do_sample=False)
 
-                gen_tokens = [out_ids[len(in_ids):] for in_ids, out_ids in zip(inputs.input_ids, generated_ids)]
+                gen_tokens = [out_ids[len(in_ids) :] for in_ids, out_ids in zip(inputs.input_ids, generated_ids)]
                 raw_response = self.tokenizer.batch_decode(gen_tokens, skip_special_tokens=True)[0].strip()
-                clean_sentence = re.sub(r'[*_#`]', '', raw_response).strip()
+                clean_sentence = re.sub(r"[*_#`]", "", raw_response).strip()
                 if clean_sentence:
                     latency_ms = round((time.time() - start_time) * 1000.0, 2)
                     return {
@@ -199,7 +184,7 @@ class QwenLanguageService:
                         "latency_ms": latency_ms,
                         "status": "success",
                         "engine": f"Local PyTorch ({self.model_name})",
-                        "error": None
+                        "error": None,
                     }
             except Exception as e:
                 logger.warning(f"PyTorch inference failed, falling back to local NLP rules: {e}")
@@ -215,5 +200,5 @@ class QwenLanguageService:
             "latency_ms": latency_ms,
             "status": "success",
             "engine": "Fast Local Rule-based NLP",
-            "error": None
+            "error": None,
         }

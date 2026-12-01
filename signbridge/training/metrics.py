@@ -1,22 +1,22 @@
-from typing import Dict, Any, List, Tuple
-import numpy as np
+from typing import Any
+
 import torch
-from sklearn.metrics import f1_score, confusion_matrix
+from sklearn.metrics import confusion_matrix, f1_score
 
 
 def compute_topk_accuracies(
     logits: torch.Tensor,
     targets: torch.Tensor,
-    topk: Tuple[int, ...] = (1, 3, 5),
-) -> Dict[str, float]:
+    topk: tuple[int, ...] = (1, 3, 5),
+) -> dict[str, float]:
     """
     Compute Top-K accuracies for given logits and targets.
-    
+
     Args:
         logits: (N, C) tensor
         targets: (N,) tensor
         topk: tuple of k values
-        
+
     Returns:
         Dict mapping 'top1', 'top3', 'top5' to float percentages (0-100)
     """
@@ -40,8 +40,8 @@ def compute_topk_accuracies(
 def compute_comprehensive_metrics(
     logits: torch.Tensor,
     targets: torch.Tensor,
-    class_names: List[str],
-) -> Dict[str, Any]:
+    class_names: list[str],
+) -> dict[str, Any]:
     """
     Compute full evaluation metrics:
     - Top-1, Top-3, Top-5 Accuracy
@@ -62,7 +62,7 @@ def compute_comprehensive_metrics(
     cm = confusion_matrix(y_true, preds, labels=list(range(num_classes)))
 
     # Per-class accuracy
-    per_class_acc: Dict[str, float] = {}
+    per_class_acc: dict[str, float] = {}
     for idx, name in enumerate(class_names):
         total_samples = int(cm[idx].sum())
         correct_samples = int(cm[idx, idx])
@@ -79,11 +79,13 @@ def compute_comprehensive_metrics(
     for true_idx in range(num_classes):
         for pred_idx in range(num_classes):
             if true_idx != pred_idx and cm[true_idx, pred_idx] > 0:
-                confusions.append({
-                    "true_class": class_names[true_idx],
-                    "predicted_class": class_names[pred_idx],
-                    "count": int(cm[true_idx, pred_idx]),
-                })
+                confusions.append(
+                    {
+                        "true_class": class_names[true_idx],
+                        "predicted_class": class_names[pred_idx],
+                        "count": int(cm[true_idx, pred_idx]),
+                    }
+                )
     confusions.sort(key=lambda x: x["count"], reverse=True)
 
     return {

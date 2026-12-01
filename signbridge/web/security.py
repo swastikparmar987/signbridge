@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
-from typing import Deque, Dict, Mapping, Optional, Tuple
+from collections.abc import Mapping
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -37,10 +37,10 @@ class SlidingWindowRateLimiter:
         self.limits = dict(limits)
         self.window_s = window_s
         self.max_clients = max_clients
-        self._hits: Dict[Tuple[str, str], Deque[float]] = {}
+        self._hits: dict[tuple[str, str], deque[float]] = {}
         self._lock = threading.Lock()
 
-    def check(self, client: str, path: str, now: Optional[float] = None) -> Optional[float]:
+    def check(self, client: str, path: str, now: float | None = None) -> float | None:
         """Record a hit. Returns None if allowed, else the seconds until the next slot frees."""
         limit = self.limits.get(path)
         if limit is None:

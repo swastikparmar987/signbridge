@@ -1,7 +1,8 @@
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any
 
 import numpy as np
 
@@ -23,7 +24,7 @@ class ContinuousCSLRSessionManager:
     """
 
     def __init__(self, session_ttl_sec: float = 900.0):
-        self._sessions: Dict[str, ContinuousSession] = {}
+        self._sessions: dict[str, ContinuousSession] = {}
         self._lock = threading.Lock()
         self._ttl_sec = session_ttl_sec
 
@@ -54,13 +55,13 @@ class ContinuousCSLRSessionManager:
     def _evaluate_windows(
         self,
         sess: ContinuousSession,
-        windows: List[CandidateWindow],
-        predict_fn: Callable[[np.ndarray, int], Dict[str, Any]],
+        windows: list[CandidateWindow],
+        predict_fn: Callable[[np.ndarray, int], dict[str, Any]],
         top_k: int = 5,
-    ) -> List[EmittedToken]:
+    ) -> list[EmittedToken]:
         # Group tail windows from the same push tick or score boundaries directly;
         # when multiple multi-scale live_tail windows fire together, pick the strongest valid score.
-        newly_committed: List[EmittedToken] = []
+        newly_committed: list[EmittedToken] = []
         boundaries = [w for w in windows if w.trigger != "live_tail"]
         tails = [w for w in windows if w.trigger == "live_tail"]
 
@@ -96,12 +97,12 @@ class ContinuousCSLRSessionManager:
         self,
         session_id: str,
         frames: np.ndarray,
-        predict_fn: Callable[[np.ndarray, int], Dict[str, Any]],
-        timestamps_ms: Optional[List[float]] = None,
+        predict_fn: Callable[[np.ndarray, int], dict[str, Any]],
+        timestamps_ms: list[float] | None = None,
         auto_finalize_on_pause: bool = True,
         top_k: int = 5,
-        min_conf: Optional[float] = None,
-    ) -> Dict[str, Any]:
+        min_conf: float | None = None,
+    ) -> dict[str, Any]:
         sess = self.get_or_create(session_id)
         if min_conf is not None:
             sess.decoder.min_conf = float(min_conf)
@@ -110,7 +111,7 @@ class ContinuousCSLRSessionManager:
         if arr.ndim == 2:
             arr = arr[None, :, :]
 
-        all_committed: List[EmittedToken] = []
+        all_committed: list[EmittedToken] = []
         paused_triggered = False
 
         with self._lock:
@@ -171,9 +172,9 @@ class ContinuousCSLRSessionManager:
     def finalize(
         self,
         session_id: str,
-        predict_fn: Optional[Callable[[np.ndarray, int], Dict[str, Any]]] = None,
+        predict_fn: Callable[[np.ndarray, int], dict[str, Any]] | None = None,
         clear_after: bool = True,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         sess = self.get_or_create(session_id)
         with self._lock:
             if predict_fn is not None:

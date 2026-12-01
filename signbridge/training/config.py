@@ -1,7 +1,7 @@
+import random
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Dict, Tuple, Optional
-import random
+
 import numpy as np
 import pandas as pd
 import torch
@@ -36,7 +36,7 @@ def get_device() -> torch.device:
         return torch.device("cpu")
 
 
-def load_demo_glosses(csv_path: Optional[Path] = None) -> List[str]:
+def load_demo_glosses(csv_path: Path | None = None) -> list[str]:
     """Load and return the alphabetically sorted list of 50 demo glosses."""
     csv_path = csv_path or DEMO_GLOSSES_CSV
     if not csv_path.exists():
@@ -48,7 +48,7 @@ def load_demo_glosses(csv_path: Optional[Path] = None) -> List[str]:
     return glosses
 
 
-def load_full_glosses(splits_dir: Optional[Path] = None) -> List[str]:
+def load_full_glosses(splits_dir: Path | None = None) -> list[str]:
     """Load and return the alphabetically sorted list of all 2,731 glosses."""
     splits_dir = Path(splits_dir or SPLITS_DIR)
     test_csv = splits_dir / "test.csv"
@@ -73,8 +73,8 @@ class ModelConfig:
 class AugmentationConfig:
     enabled: bool = False
     noise_sigma: float = 0.003
-    spatial_scale_range: Tuple[float, float] = (0.95, 1.05)
-    temporal_speed_range: Tuple[float, float] = (0.95, 1.05)
+    spatial_scale_range: tuple[float, float] = (0.95, 1.05)
+    temporal_speed_range: tuple[float, float] = (0.95, 1.05)
     temporal_jitter_frames: int = 1
     rotation_degrees: float = 0.0
     frame_dropout_probability: float = 0.0
@@ -86,7 +86,7 @@ class ExperimentConfig:
     name: str
     description: str
     output_dir: Path
-    pretrained_checkpoint: Optional[Path] = None
+    pretrained_checkpoint: Path | None = None
     batch_size: int = 32
     seed: int = 42
     # Phase 1 (Head-only if pretrained, or standard if scratch)
@@ -105,7 +105,7 @@ class ExperimentConfig:
     augmentation: AugmentationConfig = field(default_factory=AugmentationConfig)
 
 
-def get_experiment_configs() -> Dict[str, ExperimentConfig]:
+def get_experiment_configs() -> dict[str, ExperimentConfig]:
     """Return configurations for all 3 benchmark experiments."""
     demo_dir = OUTPUT_DIR
     demo_dir.mkdir(parents=True, exist_ok=True)

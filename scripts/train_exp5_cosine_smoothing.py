@@ -18,7 +18,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Dict, Any, List
+from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -30,16 +30,15 @@ from torch.utils.data import DataLoader
 
 from signbridge.inference.model import BiGRUAttentionPoolingClassifier
 from signbridge.training.config import (
-    AugmentationConfig,
     FULL_OUTPUT_DIR,
-    load_full_glosses,
-    set_seed,
+    AugmentationConfig,
     get_device,
+    set_seed,
 )
 from signbridge.training.dataset import create_full_dataloaders
-from signbridge.training.model import save_checkpoint
-from signbridge.training.metrics import compute_topk_accuracies
 from signbridge.training.evaluate import evaluate_full_model
+from signbridge.training.metrics import compute_topk_accuracies
+from signbridge.training.model import save_checkpoint
 
 
 def train_one_epoch(
@@ -49,7 +48,7 @@ def train_one_epoch(
     optimizer: torch.optim.Optimizer,
     device: torch.device,
     grad_clip: float = 1.0,
-) -> Dict[str, float]:
+) -> dict[str, float]:
     model.train()
     total_loss = 0.0
     correct = 0
@@ -88,7 +87,7 @@ def validate(
     dataloader: DataLoader,
     criterion: nn.Module,
     device: torch.device,
-) -> Dict[str, float]:
+) -> dict[str, float]:
     model.eval()
     total_loss = 0.0
     all_logits = []
@@ -160,7 +159,9 @@ def main():
         augmentation_config=aug_config,
         seed=seed,
     )
-    print(f"Dataset Split:       Train={len(train_loader.dataset)}, Val={len(val_loader.dataset)}, Test={len(test_loader.dataset)} samples across {len(class_names)} classes")
+    print(
+        f"Dataset Split:       Train={len(train_loader.dataset)}, Val={len(val_loader.dataset)}, Test={len(test_loader.dataset)} samples across {len(class_names)} classes"
+    )
 
     # 2. Build BiGRUAttentionPoolingClassifier
     model = BiGRUAttentionPoolingClassifier(
@@ -173,7 +174,7 @@ def main():
     ).to(device)
 
     total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    print(f"Model Architecture:  BiGRUAttentionPoolingClassifier")
+    print("Model Architecture:  BiGRUAttentionPoolingClassifier")
     print(f"Total Parameters:    {total_params:,} (~6.04M params)")
     print(f"Fused Dimension:     {model.fused_dim} (512 Attn + 512 Mean + 512 Max)")
     print(f"Loss Function:       CrossEntropyLoss(label_smoothing={label_smoothing})")
@@ -199,7 +200,7 @@ def main():
         eta_min=1e-5,
     )
 
-    history: List[Dict[str, Any]] = []
+    history: list[dict[str, Any]] = []
     best_val_top1 = -1.0
     best_epoch = -1
     epochs_no_improve = 0
@@ -212,9 +213,7 @@ def main():
         t0 = time.time()
         current_lr = optimizer.param_groups[0]["lr"]
 
-        train_metrics = train_one_epoch(
-            model, train_loader, criterion, optimizer, device, grad_clip
-        )
+        train_metrics = train_one_epoch(model, train_loader, criterion, optimizer, device, grad_clip)
         val_metrics = validate(model, val_loader, criterion, device)
         scheduler.step()
         elapsed = time.time() - t0
@@ -325,7 +324,7 @@ def main():
 
     # 3. Final Evaluation on Untouched Test Split (32,941 samples)
     print("\n" + "=" * 80)
-    print(f"🧪 EVALUATING BEST CHECKPOINT ON UNTOUCHED TEST SET (32,941 SAMPLES)...")
+    print("🧪 EVALUATING BEST CHECKPOINT ON UNTOUCHED TEST SET (32,941 SAMPLES)...")
     print(f"   Checkpoint: {best_checkpoint_path}")
     print("=" * 80)
 
@@ -378,11 +377,19 @@ def main():
     print("=" * 80)
     print(f"{'Metric':<25} | {'Exp 2 (Champion)':<18} | {'Exp 5 (Smoothing+Cosine)':<24} | {'Delta':<12}")
     print("-" * 85)
-    print(f"{'Test Top-1 Accuracy':<25} | {exp2_top1:6.2f}%           | {new_top1:6.2f}%                 | {d_top1:+.2f}%")
-    print(f"{'Test Top-3 Accuracy':<25} | {exp2_top3:6.2f}%           | {new_top3:6.2f}%                 | {d_top3:+.2f}%")
-    print(f"{'Test Top-5 Accuracy':<25} | {exp2_top5:6.2f}%           | {new_top5:6.2f}%                 | {d_top5:+.2f}%")
+    print(
+        f"{'Test Top-1 Accuracy':<25} | {exp2_top1:6.2f}%           | {new_top1:6.2f}%                 | {d_top1:+.2f}%"
+    )
+    print(
+        f"{'Test Top-3 Accuracy':<25} | {exp2_top3:6.2f}%           | {new_top3:6.2f}%                 | {d_top3:+.2f}%"
+    )
+    print(
+        f"{'Test Top-5 Accuracy':<25} | {exp2_top5:6.2f}%           | {new_top5:6.2f}%                 | {d_top5:+.2f}%"
+    )
     print(f"{'Macro F1':<25} | {exp2_f1:6.2f}%           | {new_f1:6.2f}%                 | {d_f1:+.2f}%")
-    print(f"{'Best Val Top-1':<25} | {59.20:6.2f}%           | {best_val_top1:6.2f}%                 | {best_val_top1 - 59.20:+.2f}%")
+    print(
+        f"{'Best Val Top-1':<25} | {59.20:6.2f}%           | {best_val_top1:6.2f}%                 | {best_val_top1 - 59.20:+.2f}%"
+    )
     print("=" * 80)
 
 

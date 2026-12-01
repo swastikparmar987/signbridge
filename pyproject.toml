@@ -35,3 +35,24 @@ exclude_lines = [
     "pragma: no cover",
     "if __name__ == .__main__.:",
 ]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["signbridge-web", "api", "public", "SignBridge-*", "lets-scroll-main", "stitch_designs", "MS-ASL", "dataset", "landmark_*", "pose_cache_full", "inference"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "C4", "SIM"]
+ignore = [
+    "E501",  # long lines are left to the formatter
+    "E741",  # single-letter names follow the maths in the papers (l, I)
+    "SIM108", # ternaries are not always clearer
+    "B905",  # zip() strictness is checked by array shapes instead
+    "B008",  # FastAPI declares request parameters with File()/Query() defaults by design
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011", "E402"]
+# Standalone CLI scripts add the project root to sys.path before importing it
+"scripts/*" = ["E402"]
+"signbridge/**/__main__.py" = ["E402"]

@@ -1,19 +1,19 @@
 from __future__ import annotations
 
-from pathlib import Path
-from typing import TYPE_CHECKING, Dict, Any, List, Optional, Tuple
 import json
-import numpy as np
-from datetime import datetime, timezone
 import shutil
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
 
 if TYPE_CHECKING:
     from signbridge.inference.predictor import SignBridgePredictor
-from signbridge.preprocessing.normalize import normalize_sequence
 from signbridge.personalization.models import (
-    PersonalSignSample,
-    PersonalSignPrototype,
     PersonalizationConfig,
+    PersonalSignPrototype,
+    PersonalSignSample,
 )
 from signbridge.personalization.quality import SampleQualityChecker
 
@@ -54,7 +54,7 @@ class PersonalizationManager:
     def _model_state_path(self, user_id: str) -> Path:
         return self._user_dir(user_id) / "model_state.json"
 
-    def get_profile(self, user_id: str = None) -> Dict[str, Any]:
+    def get_profile(self, user_id: str = None) -> dict[str, Any]:
         uid = user_id or self.default_user
         meta_path = self._metadata_path(uid)
         if meta_path.exists():
@@ -62,12 +62,12 @@ class PersonalizationManager:
                 return json.load(f)
         return {
             "user_id": uid,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
             "personalized_signs": [],
             "total_samples": 0,
         }
 
-    def get_model_state(self, user_id: str = None) -> Dict[str, Any]:
+    def get_model_state(self, user_id: str = None) -> dict[str, Any]:
         uid = user_id or self.default_user
         state_path = self._model_state_path(uid)
         if state_path.exists():
@@ -83,10 +83,10 @@ class PersonalizationManager:
             },
             "total_signs_personalized": 0,
             "total_samples": 0,
-            "last_updated": datetime.now(timezone.utc).isoformat(),
+            "last_updated": datetime.now(UTC).isoformat(),
         }
 
-    def list_personalized_signs(self, user_id: str = None) -> List[Dict[str, Any]]:
+    def list_personalized_signs(self, user_id: str = None) -> list[dict[str, Any]]:
         uid = user_id or self.default_user
         signs_path = self._user_dir(uid) / "signs"
         if not signs_path.exists():
@@ -109,21 +109,23 @@ class PersonalizationManager:
             if prototype_path.exists():
                 with open(prototype_path) as f:
                     proto = json.load(f)
-            result.append({
-                "gloss": gloss_dir.name,
-                "total_samples": total_count,
-                "active_samples": active_count,
-                "has_prototype": proto is not None,
-                "prototype_sample_count": proto["sample_count"] if proto else 0,
-                "last_updated": proto["updated_at"] if proto else None,
-            })
+            result.append(
+                {
+                    "gloss": gloss_dir.name,
+                    "total_samples": total_count,
+                    "active_samples": active_count,
+                    "has_prototype": proto is not None,
+                    "prototype_sample_count": proto["sample_count"] if proto else 0,
+                    "last_updated": proto["updated_at"] if proto else None,
+                }
+            )
         return result
 
-    def get_personalized_sign_detail(self, gloss: str, user_id: str = None) -> Dict[str, Any]:
+    def get_personalized_sign_detail(self, gloss: str, user_id: str = None) -> dict[str, Any]:
         uid = user_id or self.default_user
         sign_dir = self._sign_dir(uid, gloss)
         samples_dir = sign_dir / "samples"
-        embeddings_dir = sign_dir / "embeddings"
+        sign_dir / "embeddings"
         proto_path = self._prototype_dir(uid, gloss) / "prototype.json"
 
         if not sign_dir.exists():
@@ -157,9 +159,9 @@ class PersonalizationManager:
         gloss: str,
         sequence: np.ndarray,
         embedding: np.ndarray,
-        quality: Dict[str, Any],
+        quality: dict[str, Any],
         user_id: str = None,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         uid = user_id or self.default_user
         embedding = np.asarray(embedding, dtype=np.float32)
         norm = np.linalg.norm(embedding)
@@ -191,8 +193,8 @@ class PersonalizationManager:
             embedding=embedding,
             quality_score=quality["score"],
             quality_feedback=quality["feedback"],
-            is_active=True if quality["valid"] else False,
-            created_at=datetime.now(timezone.utc).isoformat(),
+            is_active=bool(quality["valid"]),
+            created_at=datetime.now(UTC).isoformat(),
         )
 
         sample_meta = {
@@ -221,7 +223,7 @@ class PersonalizationManager:
             "total_samples": len(list(samples_dir.glob("*.json"))),
         }
 
-    def _load_active_samples(self, gloss: str, user_id: str) -> List[PersonalSignSample]:
+    def _load_active_samples(self, gloss: str, user_id: str) -> list[PersonalSignSample]:
         sign_dir = self._sign_dir(user_id, gloss)
         samples_dir = sign_dir / "samples"
         embeddings_dir = sign_dir / "embeddings"
@@ -238,21 +240,23 @@ class PersonalizationManager:
             if emb_path.exists() and seq_path.exists():
                 emb = np.load(emb_path)
                 seq = np.load(seq_path)
-                samples.append(PersonalSignSample(
-                    gloss=gloss,
-                    sequence=seq,
-                    embedding=emb,
-                    quality_score=meta["quality_score"],
-                    quality_feedback=meta["quality_feedback"],
-                    is_active=meta["is_active"],
-                    created_at=meta["created_at"],
-                    sample_id=meta["sample_id"],
-                ))
+                samples.append(
+                    PersonalSignSample(
+                        gloss=gloss,
+                        sequence=seq,
+                        embedding=emb,
+                        quality_score=meta["quality_score"],
+                        quality_feedback=meta["quality_feedback"],
+                        is_active=meta["is_active"],
+                        created_at=meta["created_at"],
+                        sample_id=meta["sample_id"],
+                    )
+                )
         return samples
 
     def _recompute_prototype(
-        self, gloss: str, user_id: str, min_samples: Optional[int] = None
-    ) -> Optional[PersonalSignPrototype]:
+        self, gloss: str, user_id: str, min_samples: int | None = None
+    ) -> PersonalSignPrototype | None:
         active_samples = self._load_active_samples(gloss, user_id)
         if not active_samples:
             return None
@@ -277,7 +281,7 @@ class PersonalizationManager:
             embedding=prototype_embedding,
             sample_count=len(active_samples),
             average_similarity_to_others=round(avg_sim, 4),
-            updated_at=datetime.now(timezone.utc).isoformat(),
+            updated_at=datetime.now(UTC).isoformat(),
         )
 
         proto_dir = self._prototype_dir(user_id, gloss)
@@ -293,14 +297,13 @@ class PersonalizationManager:
         if gloss not in meta["personalized_signs"]:
             meta["personalized_signs"].append(gloss)
         meta["total_samples"] = sum(
-            len(list((self._sign_dir(uid, g) / "samples").glob("*.json")))
-            for g in meta["personalized_signs"]
+            len(list((self._sign_dir(uid, g) / "samples").glob("*.json"))) for g in meta["personalized_signs"]
         )
-        meta["updated_at"] = datetime.now(timezone.utc).isoformat()
+        meta["updated_at"] = datetime.now(UTC).isoformat()
         with open(self._metadata_path(uid), "w") as f:
             json.dump(meta, f, indent=2)
 
-    def _load_prototype(self, gloss: str, user_id: str) -> Optional[np.ndarray]:
+    def _load_prototype(self, gloss: str, user_id: str) -> np.ndarray | None:
         proto_path = self._prototype_dir(user_id, gloss) / "prototype.json"
         if not proto_path.exists():
             return None
@@ -308,7 +311,7 @@ class PersonalizationManager:
             proto = json.load(f)
         return np.array(proto["embedding"], dtype=np.float32)
 
-    def get_all_prototypes(self, user_id: str = None) -> Dict[str, np.ndarray]:
+    def get_all_prototypes(self, user_id: str = None) -> dict[str, np.ndarray]:
         uid = user_id or self.default_user
         signs = self.list_personalized_signs(uid)
         prototypes = {}
@@ -318,13 +321,13 @@ class PersonalizationManager:
                 prototypes[sign["gloss"]] = emb
         return prototypes
 
-    def get_all_sample_banks(self, user_id: str = None) -> Dict[str, np.ndarray]:
+    def get_all_sample_banks(self, user_id: str = None) -> dict[str, np.ndarray]:
         """Return per-sign stacked normalized sample embeddings for hybrid k-NN + centroid matching."""
         uid = user_id or self.default_user
         signs_path = self._user_dir(uid) / "signs"
         if not signs_path.exists():
             return {}
-        banks: Dict[str, np.ndarray] = {}
+        banks: dict[str, np.ndarray] = {}
         for gloss_dir in sorted(signs_path.iterdir()):
             if not gloss_dir.is_dir():
                 continue
@@ -333,11 +336,11 @@ class PersonalizationManager:
                 banks[gloss_dir.name] = np.stack([s.embedding for s in samples]).astype(np.float32)
         return banks
 
-    def train_custom_model(self, user_id: str = None) -> Dict[str, Any]:
+    def train_custom_model(self, user_id: str = None) -> dict[str, Any]:
         """Train/calibrate prototypes & k-NN sample banks for all recorded custom user signs."""
         uid = user_id or self.default_user
         signs_path = self._user_dir(uid) / "signs"
-        trained: List[Dict[str, Any]] = []
+        trained: list[dict[str, Any]] = []
         if signs_path.exists():
             for gloss_dir in sorted(signs_path.iterdir()):
                 if not gloss_dir.is_dir():
@@ -362,7 +365,7 @@ class PersonalizationManager:
         }
         state["total_signs_personalized"] = len(trained)
         state["total_samples"] = sum(item["sample_count"] for item in trained)
-        state["last_updated"] = datetime.now(timezone.utc).isoformat()
+        state["last_updated"] = datetime.now(UTC).isoformat()
         self._user_dir(uid).mkdir(parents=True, exist_ok=True)
         with open(self._model_state_path(uid), "w") as f:
             json.dump(state, f, indent=2)
@@ -376,7 +379,7 @@ class PersonalizationManager:
             "trained_at": state["last_updated"],
         }
 
-    def delete_sample(self, gloss: str, sample_id: str, user_id: str = None) -> Dict[str, Any]:
+    def delete_sample(self, gloss: str, sample_id: str, user_id: str = None) -> dict[str, Any]:
         uid = user_id or self.default_user
         sign_dir = self._sign_dir(uid, gloss)
         samples_dir = sign_dir / "samples"
@@ -398,7 +401,7 @@ class PersonalizationManager:
 
         return {"gloss": gloss, "sample_id": sample_id, "deleted": True}
 
-    def forget_sign(self, gloss: str, user_id: str = None) -> Dict[str, Any]:
+    def forget_sign(self, gloss: str, user_id: str = None) -> dict[str, Any]:
         uid = user_id or self.default_user
         sign_dir = self._sign_dir(uid, gloss)
         prototype_dir = self._prototype_dir(uid, gloss)
@@ -413,7 +416,7 @@ class PersonalizationManager:
             for g in meta["personalized_signs"]
             if self._sign_dir(uid, g).exists()
         )
-        meta["updated_at"] = datetime.now(timezone.utc).isoformat()
+        meta["updated_at"] = datetime.now(UTC).isoformat()
         self._user_dir(uid).mkdir(parents=True, exist_ok=True)
         with open(self._metadata_path(uid), "w") as f:
             json.dump(meta, f, indent=2)
@@ -423,7 +426,7 @@ class PersonalizationManager:
         self,
         user_id: str = None,
         remove_user_dir: bool = False,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         uid = user_id or self.default_user
         user_dir = self._user_dir(uid)
         if user_dir.exists():
@@ -433,7 +436,7 @@ class PersonalizationManager:
             (user_dir / "prototypes").mkdir(parents=True, exist_ok=True)
         return {"user_id": uid, "deleted": True, "total_signs_removed": 0}
 
-    def retrain_prototype(self, gloss: str, user_id: str = None) -> Dict[str, Any]:
+    def retrain_prototype(self, gloss: str, user_id: str = None) -> dict[str, Any]:
         uid = user_id or self.default_user
         proto = self._recompute_prototype(gloss, uid)
         if proto is None:
@@ -459,16 +462,16 @@ class PersonalizationManager:
             "rerank_margin_threshold": config.rerank_margin_threshold,
             "override_similarity_threshold": config.override_similarity_threshold,
         }
-        state["last_updated"] = datetime.now(timezone.utc).isoformat()
+        state["last_updated"] = datetime.now(UTC).isoformat()
         self._user_dir(uid).mkdir(parents=True, exist_ok=True)
         with open(state_path, "w") as f:
             json.dump(state, f, indent=2)
 
-    def get_config(self) -> Dict[str, Any]:
+    def get_config(self) -> dict[str, Any]:
         state = self.get_model_state()
         return state.get("thresholds", {})
 
-    def check_sample_quality(self, sequence: np.ndarray) -> Dict[str, Any]:
+    def check_sample_quality(self, sequence: np.ndarray) -> dict[str, Any]:
         return SampleQualityChecker.check(sequence)
 
     def extract_embedding(self, sequence: np.ndarray) -> np.ndarray:

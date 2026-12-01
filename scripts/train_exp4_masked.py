@@ -7,10 +7,9 @@ Input: Position [126] + Activity Mask [32]
 """
 
 import json
+import sys
 import time
 from pathlib import Path
-from typing import Dict, Any, List
-import sys
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -20,19 +19,17 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
-from signbridge.inference.model import BiGRUAttentionPoolingClassifier, get_default_device
+from signbridge.preprocessing.normalize import normalize_sequence
 from signbridge.training.config import (
-    AugmentationConfig,
     FULL_OUTPUT_DIR,
+    AugmentationConfig,
+    get_device,
     load_full_glosses,
     set_seed,
-    get_device,
 )
-from signbridge.training.model import save_checkpoint
-from signbridge.training.metrics import compute_topk_accuracies, compute_comprehensive_metrics
 from signbridge.training.evaluate import evaluate_full_model
-from signbridge.training.dataset import create_full_dataloaders
-from signbridge.preprocessing.normalize import normalize_sequence
+from signbridge.training.metrics import compute_topk_accuracies
+from signbridge.training.model import save_checkpoint
 
 
 class BiGRUMaskedAttentionPoolingClassifier(nn.Module):
@@ -111,12 +108,12 @@ class BiGRUMaskedAttentionPoolingClassifier(nn.Module):
 
         # 1. Masked Attention Pooling
         attn_scores = self.attention_net(gru_output)  # shape: [Batch, 32, 1]
-        
+
         if mask is not None:
             # Mask out inactive frames (set scores to -inf before softmax)
             mask_expanded = mask.unsqueeze(-1).float()  # [Batch, 32, 1]
             attn_scores = attn_scores.masked_fill(mask_expanded == 0, -1e9)
-        
+
         attn_weights = torch.softmax(attn_scores, dim=1)  # shape: [Batch, 32, 1]
         attention_context = torch.sum(attn_weights * gru_output, dim=1)  # shape: [Batch, 512]
 
@@ -140,9 +137,7 @@ class BiGRUMaskedAttentionPoolingClassifier(nn.Module):
             max_context = torch.max(gru_output, dim=1).values
 
         # 4. Feature Fusion
-        fused_features = torch.cat(
-            [attention_context, mean_context, max_context], dim=1
-        )  # shape: [Batch, 1536]
+        fused_features = torch.cat([attention_context, mean_context, max_context], dim=1)  # shape: [Batch, 1536]
 
         # 5. Classification Head
         normed = self.layer_norm(fused_features)  # shape: [Batch, 1536]
@@ -166,7 +161,8 @@ class ASLCitizenFullDatasetMasked(torch.utils.data.Dataset):
         augmentor=None,
         is_training: bool = False,
     ):
-        from signbridge.training.config import SPLITS_DIR, CACHE_DIR, load_full_glosses
+        from signbridge.training.config import load_full_glosses
+
         self.split = split.lower()
         self.splits_dir = Path(splits_dir or PROJECT_ROOT / "dataset" / "ASL_Citizen" / "splits")
         self.cache_dir = Path(cache_dir or PROJECT_ROOT / "landmark_cache_full")
@@ -216,30 +212,14 @@ class ASLCitizenFullDatasetMasked(torch.utils.data.Dataset):
         )
 
 
-import pandas as pd
-import numpy as np
-import time
+import sys
 from pathlib import Path
+
+import numpy as np
+import pandas as pd
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader
 
-from signbridge.inference.model import BiGRUAttentionPoolingClassifier, get_default_device
-from signbridge.training.config import (
-    AugmentationConfig,
-    FULL_OUTPUT_DIR,
-    load_full_glosses,
-    set_seed,
-    get_device,
-)
-from signbridge.training.model import save_checkpoint
-from signbridge.training.metrics import compute_topk_accuracies
-from signbridge.training.evaluate import evaluate_full_model
-from signbridge.training.dataset import create_full_dataloaders
-from signbridge.training.model import BiGRUAttentionPoolingClassifier
-from signbridge.preprocessing.normalize import normalize_sequence
-
-import sys
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -254,17 +234,14 @@ def create_masked_dataloaders(
     augmentor = None
     if augmentation_config and augmentation_config.enabled:
         from signbridge.training.augmentations import LandmarkAugmentor
+
         augmentor = LandmarkAugmentor(augmentation_config)
 
     train_dataset = ASLCitizenFullDatasetMasked(
         split="train", class_names=class_names, augmentor=augmentor, is_training=True
     )
-    val_dataset = ASLCitizenFullDatasetMasked(
-        split="val", class_names=class_names, augmentor=None, is_training=False
-    )
-    test_dataset = ASLCitizenFullDatasetMasked(
-        split="test", class_names=class_names, augmentor=None, is_training=False
-    )
+    val_dataset = ASLCitizenFullDatasetMasked(split="val", class_names=class_names, augmentor=None, is_training=False)
+    test_dataset = ASLCitizenFullDatasetMasked(split="test", class_names=class_names, augmentor=None, is_training=False)
 
     g = torch.Generator()
     g.manual_seed(seed)
@@ -277,14 +254,31 @@ def create_masked_dataloaders(
     g.manual_seed(seed)
 
     train_loader = DataLoader(
-        train_dataset, batch_size=batch_size, shuffle=True,
-        num_workers=num_workers, worker_init_fn=lambda w: np.random.seed(torch.initial_seed() % 2**32),
-        generator=g, pin_memory=False, collate_fn=collate_fn
+        train_dataset,
+        batch_size=batch_size,
+        shuffle=True,
+        num_workers=num_workers,
+        worker_init_fn=lambda w: np.random.seed(torch.initial_seed() % 2**32),
+        generator=g,
+        pin_memory=False,
+        collate_fn=collate_fn,
     )
-    val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False,
-                           num_workers=num_workers, pin_memory=False, collate_fn=collate_fn)
-    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False,
-                            num_workers=num_workers, pin_memory=False, collate_fn=collate_fn)
+    val_loader = DataLoader(
+        val_dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=False,
+        collate_fn=collate_fn,
+    )
+    test_loader = DataLoader(
+        test_dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=False,
+        collate_fn=collate_fn,
+    )
 
     return train_loader, val_loader, test_loader, class_names
 
@@ -326,7 +320,12 @@ def validate(model, dataloader, criterion, device):
     all_logits = torch.cat(all_logits, dim=0)
     all_targets = torch.cat(all_targets, dim=0)
     topk_res = compute_topk_accuracies(all_logits, all_targets, topk=(1, 3, 5))
-    return {"val_loss": total_loss / total_samples, "val_top1": topk_res["top1"], "val_top3": topk_res["top3"], "val_top5": topk_res["top5"]}
+    return {
+        "val_loss": total_loss / total_samples,
+        "val_top1": topk_res["top1"],
+        "val_top3": topk_res["top3"],
+        "val_top5": topk_res["top5"],
+    }
 
 
 def main():
@@ -335,7 +334,7 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
 
     print("=" * 75)
-    print(f"EXPERIMENT 4: MASKED TEMPORAL POOLING FOR ZERO FRAMES")
+    print("EXPERIMENT 4: MASKED TEMPORAL POOLING FOR ZERO FRAMES")
     print("=" * 75)
 
     batch_size = 128
@@ -352,7 +351,8 @@ def main():
     print(f"Device: {device}")
 
     aug_config = AugmentationConfig(
-        enabled=True, noise_sigma=0.003,
+        enabled=True,
+        noise_sigma=0.003,
         spatial_scale_range=(0.95, 1.05),
         temporal_speed_range=(0.95, 1.05),
         temporal_jitter_frames=1,
@@ -365,8 +365,12 @@ def main():
     print(f"Classes: {len(class_names)}")
 
     model = BiGRUMaskedAttentionPoolingClassifier(
-        input_size=126, hidden_size=256, num_layers=2,
-        num_classes=len(class_names), attention_hidden_dim=128, dropout_p=0.3
+        input_size=126,
+        hidden_size=256,
+        num_layers=2,
+        num_classes=len(class_names),
+        attention_hidden_dim=128,
+        dropout_p=0.3,
     ).to(device)
 
     total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -392,7 +396,13 @@ def main():
         scheduler.step(val_metrics["val_top1"])
         elapsed = time.time() - t0
 
-        epoch_record = {"epoch": epoch, "lr": current_lr, **train_metrics, **val_metrics, "elapsed_sec": round(elapsed, 2)}
+        epoch_record = {
+            "epoch": epoch,
+            "lr": current_lr,
+            **train_metrics,
+            **val_metrics,
+            "elapsed_sec": round(elapsed, 2),
+        }
         history.append(epoch_record)
 
         is_best = val_metrics["val_top1"] > best_val_top1 + min_delta
@@ -401,35 +411,47 @@ def main():
             best_epoch = epoch
             epochs_no_improve = 0
             save_checkpoint(
-                model, class_names, best_checkpoint_path,
+                model,
+                class_names,
+                best_checkpoint_path,
                 metadata={
                     "architecture": "BiGRUMaskedAttentionPoolingClassifier",
-                    "experiment": "exp4_masked_temporal", "epoch": epoch,
-                    "val_top1": best_val_top1, "val_top5": val_metrics["val_top5"],
+                    "experiment": "exp4_masked_temporal",
+                    "epoch": epoch,
+                    "val_top1": best_val_top1,
+                    "val_top5": val_metrics["val_top5"],
                     "total_params": sum(p.numel() for p in model.parameters() if p.requires_grad),
-                }
+                },
             )
         else:
             epochs_no_improve += 1
 
-        print(f"  Ep {epoch:2d}/{max_epochs} | "
-              f"Train Loss: {train_metrics['train_loss']:.4f} Acc: {train_metrics['train_accuracy']:.2f}% | "
-              f"Val Loss: {val_metrics['val_loss']:.4f} Top-1: {val_metrics['val_top1']:.2f}% Top-5: {val_metrics['val_top5']:.2f}% | "
-              f"lr: {current_lr:.1e} ({elapsed:.1f}s){' 🌟 [BEST]' if is_best else ''}", flush=True)
+        print(
+            f"  Ep {epoch:2d}/{max_epochs} | "
+            f"Train Loss: {train_metrics['train_loss']:.4f} Acc: {train_metrics['train_accuracy']:.2f}% | "
+            f"Val Loss: {val_metrics['val_loss']:.4f} Top-1: {val_metrics['val_top1']:.2f}% Top-5: {val_metrics['val_top5']:.2f}% | "
+            f"lr: {current_lr:.1e} ({elapsed:.1f}s){' 🌟 [BEST]' if is_best else ''}",
+            flush=True,
+        )
 
         if epochs_no_improve >= patience:
             print(f"\nEarly stopping at epoch {epoch}")
             break
 
     total_train_time = sum(h["elapsed_sec"] for h in history)
-    print(f"\nTraining complete in {total_train_time/60:.1f} min. Best Val Top-1: {best_val_top1:.2f}% at epoch {best_epoch}")
+    print(
+        f"\nTraining complete in {total_train_time / 60:.1f} min. Best Val Top-1: {best_val_top1:.2f}% at epoch {best_epoch}"
+    )
 
     with open(output_dir / "training_history.json", "w") as f:
-        json.dump({"experiment": exp_name, "best_epoch": best_epoch, "best_val_top1": best_val_top1, "history": history}, f, indent=2)
+        json.dump(
+            {"experiment": exp_name, "best_epoch": best_epoch, "best_val_top1": best_val_top1, "history": history},
+            f,
+            indent=2,
+        )
 
     # Evaluate on test set
     print("\n--- TEST EVALUATION ---")
-    from signbridge.training.evaluate import evaluate_full_model
     eval_result = evaluate_full_model(best_checkpoint_path, batch_size=256)
 
     eval_summary = {
@@ -455,9 +477,21 @@ def main():
         json.dump(eval_summary, f, indent=2)
 
     with open(output_dir / "config.json", "w") as f:
-        json.dump({"name": exp_name, "input_size": 126, "architecture": "BiGRUMaskedAttentionPoolingClassifier",
-                   "batch_size": batch_size, "lr": 1e-4, "weight_decay": weight_decay,
-                   "max_epochs": max_epochs, "patience": patience, "seed": seed}, f, indent=2)
+        json.dump(
+            {
+                "name": exp_name,
+                "input_size": 126,
+                "architecture": "BiGRUMaskedAttentionPoolingClassifier",
+                "batch_size": batch_size,
+                "lr": 1e-4,
+                "weight_decay": weight_decay,
+                "max_epochs": max_epochs,
+                "patience": patience,
+                "seed": seed,
+            },
+            f,
+            indent=2,
+        )
 
     print("\n" + "=" * 75)
     print("EXP 4 (MASKED TEMPORAL) RESULTS:")

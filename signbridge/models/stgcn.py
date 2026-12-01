@@ -1,5 +1,5 @@
 import math
-from typing import List, Tuple, Optional
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -11,19 +11,33 @@ import torch.nn.functional as F
 # 9-12: Middle (MCP, PIP, DIP, Tip)
 # 13-16: Ring (MCP, PIP, DIP, Tip)
 # 17-20: Pinky (MCP, PIP, DIP, Tip)
-SINGLE_HAND_EDGES: List[Tuple[int, int]] = [
+SINGLE_HAND_EDGES: list[tuple[int, int]] = [
     # Wrist to finger bases
-    (0, 1), (0, 5), (0, 9), (0, 13), (0, 17),
+    (0, 1),
+    (0, 5),
+    (0, 9),
+    (0, 13),
+    (0, 17),
     # Thumb chain
-    (1, 2), (2, 3), (3, 4),
+    (1, 2),
+    (2, 3),
+    (3, 4),
     # Index chain
-    (5, 6), (6, 7), (7, 8),
+    (5, 6),
+    (6, 7),
+    (7, 8),
     # Middle chain
-    (9, 10), (10, 11), (11, 12),
+    (9, 10),
+    (10, 11),
+    (11, 12),
     # Ring chain
-    (13, 14), (14, 15), (15, 16),
+    (13, 14),
+    (14, 15),
+    (15, 16),
     # Pinky chain
-    (17, 18), (18, 19), (19, 20),
+    (17, 18),
+    (18, 19),
+    (19, 20),
 ]
 
 
@@ -149,7 +163,7 @@ class STGCNBlock(nn.Module):
 class STGCNArcFaceClassifier(nn.Module):
     """
     Spatial-Temporal Graph Convolutional Network (ST-GCN) with ArcFace Classification Head.
-    
+
     Backbone Channels: 3 -> 64 -> 64 -> 128 -> 256
     Pooling: Global Average Pooling across Temporal (T=32) and Joint (V=42) dimensions.
     Classification Head: LayerNorm -> Dropout(0.3) -> ArcFace Head.
@@ -213,7 +227,7 @@ class STGCNArcFaceClassifier(nn.Module):
         normed = self.layer_norm(pooled)
         return self.dropout(normed)
 
-    def forward(self, x: torch.Tensor, label: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, label: torch.Tensor | None = None) -> torch.Tensor:
         features = self.extract_features(x)
         cosine = F.linear(F.normalize(features), F.normalize(self.classifier.weight))
         if label is not None and self.m > 0:

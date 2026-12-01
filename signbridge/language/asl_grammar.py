@@ -1,6 +1,5 @@
 import re
-from typing import Any, Dict, List, Optional
-
+from typing import Any
 
 _TIME_WORDS = {
     "YESTERDAY": "Yesterday",
@@ -121,10 +120,36 @@ _GERUND_VERBS = {
 }
 
 _NOUNS_NEEDING_ARTICLE = {
-    "BOOK", "CAR", "HOUSE", "DOG", "CAT", "APPLE", "LETTER", "COFFEE",
-    "DOCTOR", "TEACHER", "STUDENT", "FRIEND", "MOVIE", "GAME", "STORE",
-    "SCHOOL", "HOSPITAL", "JOB", "CLASS", "PHONE", "COMPUTER", "CHAIR",
-    "TABLE", "KEY", "BAG", "CUP", "SHIRT", "BUS", "TRAIN", "AIRPLANE",
+    "BOOK",
+    "CAR",
+    "HOUSE",
+    "DOG",
+    "CAT",
+    "APPLE",
+    "LETTER",
+    "COFFEE",
+    "DOCTOR",
+    "TEACHER",
+    "STUDENT",
+    "FRIEND",
+    "MOVIE",
+    "GAME",
+    "STORE",
+    "SCHOOL",
+    "HOSPITAL",
+    "JOB",
+    "CLASS",
+    "PHONE",
+    "COMPUTER",
+    "CHAIR",
+    "TABLE",
+    "KEY",
+    "BAG",
+    "CUP",
+    "SHIRT",
+    "BUS",
+    "TRAIN",
+    "AIRPLANE",
 }
 
 
@@ -155,8 +180,8 @@ def clean_gloss_token(raw: str) -> str:
     return tok.strip()
 
 
-def normalize_asl_tokens(glosses: List[str]) -> List[str]:
-    out: List[str] = []
+def normalize_asl_tokens(glosses: list[str]) -> list[str]:
+    out: list[str] = []
     for raw in glosses:
         tok = clean_gloss_token(raw)
         if not tok:
@@ -169,8 +194,8 @@ def normalize_asl_tokens(glosses: List[str]) -> List[str]:
 
 
 def asl_rules_to_english(
-    glosses: List[str],
-    non_manual: Optional[Dict[str, Any]] = None,
+    glosses: list[str],
+    non_manual: dict[str, Any] | None = None,
 ) -> str:
     """
     Deterministic ASL-to-English syntactic converter handling Time-First ordering,
@@ -184,12 +209,12 @@ def asl_rules_to_english(
     non_manual = non_manual or {}
     is_wh = bool(non_manual.get("wh_question", False))
     is_yn = bool(non_manual.get("yn_question", False))
-    is_neg = bool(non_manual.get("negative", False))
+    bool(non_manual.get("negative", False))
 
     # Extract sentence-initial time adverbials and clause-final WH words
-    time_prefix: List[str] = []
-    wh_words: List[str] = []
-    core: List[str] = []
+    time_prefix: list[str] = []
+    wh_words: list[str] = []
+    core: list[str] = []
 
     for i, tok in enumerate(tokens):
         if i == 0 and tok in _TIME_WORDS and len(tokens) > 1:
@@ -200,7 +225,7 @@ def asl_rules_to_english(
             is_wh = True
             continue
         if tok in ("NOT", "NEVER", "NO", "NONE", "NOTHING", "NONENOTHING"):
-            is_neg = True
+            pass
         core.append(tok)
 
     # Phrase shortcuts for ultra-common ASL idioms
@@ -227,24 +252,21 @@ def asl_rules_to_english(
         return "What is your name?"
 
     # Expand compound negative tokens like NOT-WANT
-    expanded: List[str] = []
+    expanded: list[str] = []
     for tok in core:
         if tok == "NOT-WANT":
             expanded.extend(["DO_NOT", "WANT"])
-            is_neg = True
         elif tok == "NOT-LIKE":
             expanded.extend(["DO_NOT", "LIKE"])
-            is_neg = True
         elif tok == "NOT-KNOW":
             expanded.extend(["DO_NOT", "KNOW"])
-            is_neg = True
         else:
             expanded.append(tok)
     core = expanded
 
     # Detect PAST/FINISH and FUTURE/modal auxiliary placement
-    words: List[str] = []
-    modal_found: Optional[str] = None
+    words: list[str] = []
+    modal_found: str | None = None
     has_finish = False
     i = 0
     while i < len(core):
@@ -299,7 +321,13 @@ def asl_rules_to_english(
         if mapped is not None:
             if tok in ("IX-2P", "YOU") and nxt == "NAME":
                 words.append("your")
-            elif tok == "IX-3P" and nxt and nxt not in _MODALS and nxt not in _ASPECT_PAST and nxt not in ("NOT", "FINISH"):
+            elif (
+                tok == "IX-3P"
+                and nxt
+                and nxt not in _MODALS
+                and nxt not in _ASPECT_PAST
+                and nxt not in ("NOT", "FINISH")
+            ):
                 words.append("the")
             elif mapped == "you" and not words and wh_words:
                 words.append("you")
@@ -311,9 +339,19 @@ def asl_rules_to_english(
         low = tok.lower().replace("-", " ")
         if tok in _PROPER_NAMES:
             low = low.capitalize()
-        elif i == len(core) - 1 and tok in _NOUNS_NEEDING_ARTICLE and i > 0 and core[i - 1] not in ("MY", "YOUR", "THIS", "THAT", "ONE", "TWO", "THREE", "FOUR", "FIVE", "MANY"):
+        elif (
+            i == len(core) - 1
+            and tok in _NOUNS_NEEDING_ARTICLE
+            and i > 0
+            and core[i - 1] not in ("MY", "YOUR", "THIS", "THAT", "ONE", "TWO", "THREE", "FOUR", "FIVE", "MANY")
+        ):
             words.append("the" if has_finish else ("an" if low[:1] in "aeiou" else "a"))
-        if i > 0 and core[i - 1] in _INFINITIVE_TAKING_VERBS and tok not in _NOUNS_NEEDING_ARTICLE and tok not in _PRONOUN_MAP:
+        if (
+            i > 0
+            and core[i - 1] in _INFINITIVE_TAKING_VERBS
+            and tok not in _NOUNS_NEEDING_ARTICLE
+            and tok not in _PRONOUN_MAP
+        ):
             words.append("to")
         words.append(low)
         i += 1
@@ -337,7 +375,14 @@ def asl_rules_to_english(
     # WH-word fronting with auxiliary inversion when present
     if wh_words:
         wh = wh_words[0]
-        aux_idx = next((idx for idx, w in enumerate(words) if w in ("will", "should", "can", "could", "must", "do", "does", "did", "is", "are", "was", "were")), None)
+        aux_idx = next(
+            (
+                idx
+                for idx, w in enumerate(words)
+                if w in ("will", "should", "can", "could", "must", "do", "does", "did", "is", "are", "was", "were")
+            ),
+            None,
+        )
         if aux_idx is not None:
             aux = words.pop(aux_idx)
             body = [wh, aux] + words
@@ -353,7 +398,27 @@ def asl_rules_to_english(
         body = words
 
     # Inject copula for bare Pronoun + Adj/Noun (e.g., I HAPPY -> I am happy)
-    if not wh_words and len(body) >= 2 and body[0] in ("I", "you", "he", "she", "we", "they") and body[1] in ("happy", "sad", "tired", "hungry", "thirsty", "sick", "fine", "good", "bad", "ready", "student", "teacher", "doctor"):
+    if (
+        not wh_words
+        and len(body) >= 2
+        and body[0] in ("I", "you", "he", "she", "we", "they")
+        and body[1]
+        in (
+            "happy",
+            "sad",
+            "tired",
+            "hungry",
+            "thirsty",
+            "sick",
+            "fine",
+            "good",
+            "bad",
+            "ready",
+            "student",
+            "teacher",
+            "doctor",
+        )
+    ):
         cop = "am" if body[0] == "I" else ("is" if body[0] in ("he", "she") else "are")
         body = [body[0], cop] + body[1:]
 
@@ -388,22 +453,22 @@ TRANSLATION_SYSTEM_PROMPT = (
 
 
 def build_translation_prompt(
-    glosses: List[str],
-    hypotheses: Optional[List[List[Dict[str, Any]]]] = None,
-    non_manual: Optional[Dict[str, Any]] = None,
+    glosses: list[str],
+    hypotheses: list[list[dict[str, Any]]] | None = None,
+    non_manual: dict[str, Any] | None = None,
 ) -> str:
     """
     Build a concise, context-rich user prompt for Groq/Qwen containing ordered ASL
     glosses, inline Top-K ambiguous candidates per slot, and non-manual cues.
     """
     clean = [str(g).strip().upper() for g in glosses if str(g).strip()]
-    display_tokens: List[str] = []
+    display_tokens: list[str] = []
     has_ambig = False
 
     for idx, tok in enumerate(clean):
         slot = hypotheses[idx] if (hypotheses and idx < len(hypotheses)) else None
         if isinstance(slot, list) and len(slot) >= 2:
-            normed: List[tuple] = []
+            normed: list[tuple] = []
             for c in slot[:3]:
                 cg = str(c.get("gloss", "")).strip().upper()
                 if not cg:

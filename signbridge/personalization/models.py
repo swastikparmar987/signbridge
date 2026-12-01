@@ -1,7 +1,8 @@
-from dataclasses import dataclass, field, asdict
-from typing import List, Dict, Any, Optional
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
 import numpy as np
-from datetime import datetime, timezone
 
 
 @dataclass
@@ -19,7 +20,7 @@ class PersonalSignSample:
         if not self.sample_id:
             self.sample_id = f"{self.gloss}_{int(datetime.now().timestamp() * 1000000)}"
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "gloss": self.gloss,
             "sequence": self.sequence.tolist(),
@@ -32,7 +33,7 @@ class PersonalSignSample:
         }
 
     @classmethod
-    def from_dict(cls, d: Dict[str, Any]) -> "PersonalSignSample":
+    def from_dict(cls, d: dict[str, Any]) -> "PersonalSignSample":
         return cls(
             gloss=d["gloss"],
             sequence=np.array(d["sequence"], dtype=np.float32),
@@ -53,7 +54,7 @@ class PersonalSignPrototype:
     average_similarity_to_others: float
     updated_at: str
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "gloss": self.gloss,
             "embedding": self.embedding.tolist(),
@@ -63,7 +64,7 @@ class PersonalSignPrototype:
         }
 
     @classmethod
-    def from_dict(cls, d: Dict[str, Any]) -> "PersonalSignPrototype":
+    def from_dict(cls, d: dict[str, Any]) -> "PersonalSignPrototype":
         return cls(
             gloss=d["gloss"],
             embedding=np.array(d["embedding"], dtype=np.float32),

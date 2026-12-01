@@ -1,15 +1,54 @@
 import json
 from pathlib import Path
-from typing import List, Dict, Any, Union, Optional
+from typing import Any
+
 import numpy as np
 
 # Landmark Indices according to Kaggle ASL Fingerspelling 92-landmark subset
 POSE_INDICES = [13, 15, 17, 19, 21, 14, 16, 18, 20, 22]
 FACE_INDICES = [
-    61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 146, 91, 181, 84, 17,
-    314, 405, 321, 375, 78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 95, 88,
-    178, 87, 14, 317, 402, 318, 324, 308
+    61,
+    185,
+    40,
+    39,
+    37,
+    0,
+    267,
+    269,
+    270,
+    409,
+    291,
+    146,
+    91,
+    181,
+    84,
+    17,
+    314,
+    405,
+    321,
+    375,
+    78,
+    191,
+    80,
+    81,
+    82,
+    13,
+    312,
+    311,
+    310,
+    415,
+    95,
+    88,
+    178,
+    87,
+    14,
+    317,
+    402,
+    318,
+    324,
+    308,
 ]
+
 
 class FingerspellingPreprocessor:
     """
@@ -18,13 +57,13 @@ class FingerspellingPreprocessor:
     and normalizes coordinates for Squeezeformer inference.
     """
 
-    def __init__(self, config_path: Optional[Union[str, Path]] = None):
+    def __init__(self, config_path: str | Path | None = None):
         if config_path is None:
             config_path = Path(__file__).resolve().parent / "inference_args.json"
-        
+
         self.config_path = Path(config_path)
         if self.config_path.exists():
-            with open(self.config_path, "r") as f:
+            with open(self.config_path) as f:
                 self.selected_columns = json.load(f)["selected_columns"]
         else:
             self.selected_columns = self._build_default_columns()
@@ -33,7 +72,7 @@ class FingerspellingPreprocessor:
         self.num_features = len(self.selected_columns)
 
     @staticmethod
-    def _build_default_columns() -> List[str]:
+    def _build_default_columns() -> list[str]:
         cols = []
         for axis in ["x", "y", "z"]:
             for i in range(21):
@@ -46,7 +85,7 @@ class FingerspellingPreprocessor:
                 cols.append(f"{axis}_face_{f}")
         return cols
 
-    def extract_from_frame_dict(self, frame_dict: Dict[str, Any]) -> np.ndarray:
+    def extract_from_frame_dict(self, frame_dict: dict[str, Any]) -> np.ndarray:
         """
         Extract 276 feature vector from a single frame landmark dictionary.
         Supports inputs containing 'right_hand', 'left_hand', 'pose', and 'face'.
@@ -87,8 +126,8 @@ class FingerspellingPreprocessor:
 
     def preprocess_sequence(
         self,
-        sequence: Union[np.ndarray, List[Any]],
-        target_len: Optional[int] = None,
+        sequence: np.ndarray | list[Any],
+        target_len: int | None = None,
         min_len: int = 16,
     ) -> np.ndarray:
         """
@@ -131,12 +170,14 @@ class FingerspellingPreprocessor:
         T = seq_arr.shape[0]
 
         # Ensure minimum sequence length via temporal interpolation or padding
-        if T < min_len:
-            pad_frames = np.repeat(seq_arr[-1:], min_len - T, axis=0) if T > 0 else np.zeros((min_len, 276), dtype=np.float32)
+        if min_len > T:
+            pad_frames = (
+                np.repeat(seq_arr[-1:], min_len - T, axis=0) if T > 0 else np.zeros((min_len, 276), dtype=np.float32)
+            )
             seq_arr = np.vstack([seq_arr, pad_frames]) if T > 0 else pad_frames
             T = min_len
 
-        if target_len is not None and T != target_len:
+        if target_len is not None and target_len != T:
             # Linear interpolation across temporal dimension
             orig_indices = np.linspace(0, T - 1, num=T)
             target_indices = np.linspace(0, T - 1, num=target_len)
@@ -156,4 +197,3 @@ class FingerspellingPreprocessor:
         # Impute remaining NaNs/Infs
         seq_arr = np.nan_to_num(seq_arr, nan=0.0, posinf=0.0, neginf=0.0)
         return seq_arr.astype(np.float32)
-

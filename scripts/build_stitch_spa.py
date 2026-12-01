@@ -9,7 +9,7 @@ animated SVG hand landmark diagrams, and soundwave visualizers.
 """
 
 import os
-import re
+
 from bs4 import BeautifulSoup
 
 ROOT_DIR = "/Users/pro/Desktop/projects/signbridge"
@@ -17,9 +17,11 @@ NEW_CODE_DIR = os.path.join(ROOT_DIR, "stitch_designs/web_application/code")
 EXISTING_INDEX = os.path.join(ROOT_DIR, "signbridge/web/templates/index.html")
 OUTPUT_PATH = os.path.join(ROOT_DIR, "signbridge/web/templates/index.html")
 
+
 def read_file(path):
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         return f.read()
+
 
 print("Reading Stitch screens...")
 home_html = read_file(os.path.join(NEW_CODE_DIR, "01_home_dashboard.html"))
@@ -34,11 +36,13 @@ learn_soup = BeautifulSoup(learn_html, "html.parser")
 video_soup = BeautifulSoup(video_html, "html.parser")
 existing_soup = BeautifulSoup(existing_index_html, "html.parser")
 
+
 def extract_main_content(soup):
     main = soup.find("main")
     if not main:
         return ""
     return "".join(str(c) for c in main.children)
+
 
 # --------------------------------------------------------------------------
 # 1. PROCESS HOME DASHBOARD (Exact Match to User Mockup)
@@ -72,7 +76,7 @@ HOME_DASHBOARD_HTML = """
     <!-- Artwork on Right Side -->
     <div class="relative w-full md:w-1/2 h-64 md:h-72 flex items-center justify-end mt-4 md:mt-0 select-none">
       <img src="/static/assets/hero_hands.png" alt="Different Signs Same Human Connection" class="w-full h-full object-contain object-right">
-      
+
       <!-- Handwritten badge on top right -->
       <div class="absolute top-2 right-4 flex flex-col items-center select-none pointer-events-none transform rotate-[-4deg]">
         <span class="font-serif italic font-extrabold text-[12px] md:text-[13px] tracking-wide text-[#111318] leading-tight">DIFFERENT SIGNS</span>
@@ -151,7 +155,7 @@ HOME_DASHBOARD_HTML = """
 
   <!-- 3. THREE-COLUMN DASHBOARD SECTION -->
   <div class="grid grid-cols-1 md:grid-cols-12 gap-5">
-    
+
     <!-- Left: Your Progress (Col 1 to 5) -->
     <div class="md:col-span-5 bg-white border border-[#ECE2D8] rounded-2xl p-5 shadow-sm flex flex-col justify-between">
       <div class="flex items-center justify-between mb-4">
@@ -303,7 +307,7 @@ HOME_DASHBOARD_HTML = """
   <div class="relative w-full rounded-2xl overflow-hidden border border-[#ECE2D8] shadow-sm min-h-[140px] flex items-center justify-between p-6 md:p-8" style="background: url('/static/assets/mountain_landscape.png') center/cover no-repeat;">
     <!-- Gentle overlay for contrast -->
     <div class="absolute inset-0 bg-[#FBF6EE]/80 backdrop-blur-[2px]"></div>
-    
+
     <div class="relative z-10 flex flex-col max-w-2xl">
       <h3 class="text-lg md:text-xl font-extrabold text-[#111318] mb-1.5">
         Together for a more inclusive tomorrow
@@ -333,23 +337,29 @@ comm_main_soup = BeautifulSoup(comm_main, "html.parser")
 
 tracking_badge = comm_main_soup.find(lambda tag: tag.name == "span" and "TRACKING: DUAL-HAND" in tag.get_text())
 if tracking_badge and tracking_badge.parent:
-    logo_icon = BeautifulSoup("""
+    logo_icon = BeautifulSoup(
+        """
     <div class="sb-logo-container w-4 h-4 shrink-0 inline-flex mr-1">
       <img src="/static/assets/signbridge_logo.png" alt="Logo" class="sb-logo-img">
       <svg class="sb-logo-star" viewBox="0 0 24 24" fill="white">
         <path d="M12 0 C12 7, 7 12, 0 12 C7 12, 12 17, 12 24 C12 17, 17 12, 24 12 C17 12, 12 7, 12 0 Z" fill="#ffffff"></path>
       </svg>
     </div>
-    """, "html.parser")
+    """,
+        "html.parser",
+    )
     tracking_badge.parent.insert(0, logo_icon)
 
 for img in comm_main_soup.find_all("img"):
-    real_camera_block = BeautifulSoup("""
+    real_camera_block = BeautifulSoup(
+        """
     <video id="comm-webcam-feed" playsinline muted autoplay class="w-full h-full object-cover rounded-xl" style="display:none;"></video>
     <canvas id="comm-landmark-canvas" class="absolute inset-0 w-full h-full pointer-events-none rounded-xl z-10" style="display:none;"></canvas>
     <!-- Dynamic Interactive Synthetic ASL Landmark Canvas (active when camera is paused or idle) -->
     <canvas id="comm-synthetic-canvas" class="w-full h-full object-cover rounded-xl bg-gradient-to-br from-[#201a17] to-[#362f2b]"></canvas>
-    """, "html.parser")
+    """,
+        "html.parser",
+    )
     img.replace_with(real_camera_block)
 
 for btn in comm_main_soup.find_all("button"):
@@ -362,7 +372,11 @@ for btn in comm_main_soup.find_all("button"):
         btn["id"] = "comm-end-btn"
 
 for inp in comm_main_soup.find_all("input"):
-    if "type your reply" in inp.get("placeholder", "").lower() or "speech" in inp.get("placeholder", "").lower() or "type" in inp.get("placeholder", "").lower():
+    if (
+        "type your reply" in inp.get("placeholder", "").lower()
+        or "speech" in inp.get("placeholder", "").lower()
+        or "type" in inp.get("placeholder", "").lower()
+    ):
         inp["id"] = "comm-text-input"
 
 for btn in comm_main_soup.find_all("button"):
@@ -906,10 +920,10 @@ VIDEO_TRANSLATE_HTML = """
 
   <!-- 2. TOP SECTION: VIDEO PLAYER (Left) + TRANSLATED SENTENCE & VIDEO INFO (Right) -->
   <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-    
+
     <!-- Video Player Viewport (7 Cols) -->
     <div class="lg:col-span-7 bg-[#16181D] rounded-2xl overflow-hidden border border-[#2D3139] shadow-md relative min-h-[360px] md:min-h-[420px] flex flex-col justify-between">
-      
+
       <!-- Video Element & Landmark Canvas Overlay -->
       <div class="relative w-full flex-1 flex items-center justify-center bg-black min-h-[300px]">
         <video id="trans-video-player" playsinline preload="metadata" class="w-full h-full object-cover">
@@ -970,7 +984,7 @@ VIDEO_TRANSLATE_HTML = """
 
     <!-- Right Column (5 Cols): Translated Sentence & Video Information -->
     <div class="lg:col-span-5 flex flex-col gap-4">
-      
+
       <!-- Card 1: Translated Sentence -->
       <div class="bg-white border border-[#ECE2D8] rounded-2xl p-5 shadow-sm flex flex-col justify-between">
         <div class="flex items-center justify-between mb-3">
@@ -1320,12 +1334,12 @@ LIVE_TRANSLATE_HTML = """
 
     <!-- TOP SECTION: CAMERA VIEWPORT (Left) + RECOGNIZED & ALTERNATIVES (Right) -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      
+
       <!-- 1. LIVE CAMERA FEED WITH GLASS HUD OVERLAYS (7 Cols) -->
       <div class="lg:col-span-7 bg-[#16181D] rounded-2xl overflow-hidden border border-[#2D3139] shadow-md relative min-h-[380px] md:min-h-[460px] flex items-center justify-center">
         <!-- Live HTML5 Video Element (Real camera feed, no static photos) -->
         <video id="webcam-feed" playsinline muted autoplay class="w-full h-full object-cover rounded-2xl min-h-[380px] md:min-h-[460px]"></video>
-        
+
         <!-- MediaPipe Hand Landmark Canvas Overlay -->
         <canvas id="landmark-canvas" class="absolute inset-0 w-full h-full pointer-events-none rounded-2xl z-10"></canvas>
 
@@ -1380,7 +1394,7 @@ LIVE_TRANSLATE_HTML = """
 
       <!-- 2. RIGHT COLUMN: RECOGNIZED CARD & ALTERNATIVES (5 Cols) -->
       <div class="lg:col-span-5 flex flex-col gap-4">
-        
+
         <!-- Recognized Sign Card -->
         <div class="bg-white border border-[#ECE2D8] rounded-2xl p-5 shadow-sm flex flex-col justify-between min-h-[190px]">
           <div class="flex items-center justify-between mb-3">
@@ -1530,7 +1544,7 @@ LIVE_TRANSLATE_HTML = """
 
     <!-- 4. BOTTOM ROW (3 CARDS): SIGN HISTORY, QUICK PHRASES, SESSION STATS -->
     <div class="grid grid-cols-1 md:grid-cols-12 gap-5">
-      
+
       <!-- Card 1: Sign History (Col 1 to 4) -->
       <div class="md:col-span-4 bg-white border border-[#ECE2D8] rounded-2xl p-5 shadow-sm flex flex-col justify-between">
         <div class="flex items-center justify-between mb-3">
@@ -1597,7 +1611,7 @@ LIVE_TRANSLATE_HTML = """
           <button data-phrase="Thank you" class="px-2.5 py-1.5 rounded-lg bg-[#F5EFE6] hover:bg-[#FFEFE8] hover:text-[#FF5A2A] text-xs font-medium text-[#111318] transition text-center cursor-pointer truncate">Thank you</button>
           <button data-phrase="Yes" class="px-2.5 py-1.5 rounded-lg bg-[#F5EFE6] hover:bg-[#FFEFE8] hover:text-[#FF5A2A] text-xs font-medium text-[#111318] transition text-center cursor-pointer">Yes</button>
           <button data-phrase="No" class="px-2.5 py-1.5 rounded-lg bg-[#F5EFE6] hover:bg-[#FFEFE8] hover:text-[#FF5A2A] text-xs font-medium text-[#111318] transition text-center cursor-pointer">No</button>
-          
+
           <button data-phrase="Please" class="px-2.5 py-1.5 rounded-lg bg-[#F5EFE6] hover:bg-[#FFEFE8] hover:text-[#FF5A2A] text-xs font-medium text-[#111318] transition text-center cursor-pointer">Please</button>
           <button data-phrase="Help" class="px-2.5 py-1.5 rounded-lg bg-[#F5EFE6] hover:bg-[#FFEFE8] hover:text-[#FF5A2A] text-xs font-medium text-[#111318] transition text-center cursor-pointer">Help</button>
           <button data-phrase="Good" class="px-2.5 py-1.5 rounded-lg bg-[#F5EFE6] hover:bg-[#FFEFE8] hover:text-[#FF5A2A] text-xs font-medium text-[#111318] transition text-center cursor-pointer">Good</button>
@@ -1710,7 +1724,7 @@ TEACH_SIGNBRIDGE_HTML = """
 
     <!-- 3. MAIN SECTION (3 Columns: Camera Viewport + Sign Details + Recording Progress) -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      
+
       <!-- Col 1: Camera Viewport Card (5 Cols) -->
       <div class="lg:col-span-5 bg-white border border-[#ECE2D8] rounded-2xl p-4 md:p-5 shadow-sm flex flex-col gap-3">
         <!-- Card Header -->
@@ -1880,7 +1894,7 @@ TEACH_SIGNBRIDGE_HTML = """
       <!-- Gallery Row -->
       <div class="flex flex-col md:flex-row items-center gap-3">
         <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-8 gap-3 flex-1 w-full" id="teach-examples-grid">
-          
+
           <!-- Sample 1 (Neon Wireframe Hand, Zero Person Photo) -->
           <div class="teach-sample-card relative aspect-square rounded-xl bg-[#1E2028] border border-[#2D3139] overflow-hidden flex items-center justify-center group shadow-sm">
             <!-- Simulated ASL Hand Landmark Skeleton Wireframe -->
@@ -1991,18 +2005,23 @@ TEACH_SIGNBRIDGE_HTML = """
 </section>
 """
 
+
 def clean_pane(pane_id):
     pane = existing_soup.find("section", id=pane_id)
     if not pane:
         return f'<section class="view-pane hidden" id="{pane_id}"></section>'
     for img in pane.find_all("img"):
-        replacement = BeautifulSoup("""
+        replacement = BeautifulSoup(
+            """
         <div class="w-full h-full bg-surface-container-low flex items-center justify-center text-primary">
           <span class="material-symbols-outlined text-3xl">gesture</span>
         </div>
-        """, "html.parser")
+        """,
+            "html.parser",
+        )
         img.replace_with(replacement)
     return str(pane)
+
 
 view_live = LIVE_TRANSLATE_HTML
 view_practice = clean_pane("view-practice")
@@ -2026,7 +2045,7 @@ MASTER_SPA = f"""<!DOCTYPE html>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@300;400;500;600;700;800&family=Permanent+Marker&display=swap" rel="stylesheet">
-  
+
   <!-- Material Symbols Outlined -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200">
 
@@ -2273,7 +2292,7 @@ MASTER_SPA = f"""<!DOCTYPE html>
 
     <!-- Scrollable Body Content -->
     <main class="relative pt-16 bg-[#FBF8F4] min-h-screen" id="views-container">
-      
+
       <!-- VIEW 1: HOME DASHBOARD -->
       <section class="view-pane" id="view-home">
         {str(home_main_soup)}
@@ -2327,7 +2346,17 @@ imgs = soup_check.find_all("img")
 print("Total <img> tags in compiled template before cleanup:", len(imgs))
 for i in imgs:
     src = i.get("src", "")
-    if any(k in src for k in ["signbridge_logo.png", "logo.png", "hero_hands.png", "mountain_landscape.png", "sidebar_mountain.png", "hero_badge.png"]):
+    if any(
+        k in src
+        for k in [
+            "signbridge_logo.png",
+            "logo.png",
+            "hero_hands.png",
+            "mountain_landscape.png",
+            "sidebar_mountain.png",
+            "hero_badge.png",
+        ]
+    ):
         continue
     print(" - Removing external mockup img with src:", src[:60])
     i.decompose()

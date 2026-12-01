@@ -10,7 +10,7 @@ Designed cleanly for:
 """
 
 import math
-from typing import Optional, Tuple
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -152,7 +152,7 @@ class ConformerBlock(nn.Module):
         xn = self.attn_norm(x)
         qkv = self.qkv(xn).reshape(B, T, 3, self.num_heads, self.head_dim).permute(2, 0, 3, 1, 4)
         q, k, v = qkv[0], qkv[1], qkv[2]  # (B, H, T, dh)
-        scores = torch.matmul(q, k.transpose(-2, -1)) * (self.head_dim ** -0.5)
+        scores = torch.matmul(q, k.transpose(-2, -1)) * (self.head_dim**-0.5)
         attn = self.attn_drop(torch.softmax(scores, dim=-1))
         ctx = torch.matmul(attn, v).transpose(1, 2).reshape(B, T, D)
         x = x + self.dp2(self.attn_out(ctx))
@@ -244,7 +244,7 @@ class SubCenterCosineHead(nn.Module):
         self.th = math.cos(math.pi - self.m)
         self.mm = math.sin(math.pi - self.m) * self.m
 
-    def forward(self, emb: torch.Tensor, label: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def forward(self, emb: torch.Tensor, label: torch.Tensor | None = None) -> torch.Tensor:
         norm_emb = F.normalize(emb, p=2, dim=-1)
         norm_w = F.normalize(self.weight, p=2, dim=-1)
         cos_all = F.linear(norm_emb, norm_w)  # (B, C * K)
@@ -285,13 +285,13 @@ class _BasePoseSignModel(nn.Module):
         return ood_logit
 
     def forward_with_aux(
-        self, x: torch.Tensor, label: Optional[torch.Tensor] = None
-    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        self, x: torch.Tensor, label: torch.Tensor | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         emb, ood_logit = self.encode_sequence(x)
         logits = self.classifier(emb, label=label)
         return logits, ood_logit, F.normalize(emb, p=2, dim=-1)
 
-    def forward(self, x: torch.Tensor, label: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, label: torch.Tensor | None = None) -> torch.Tensor:
         emb, _ = self.encode_sequence(x)
         return self.classifier(emb, label=label)
 
@@ -342,11 +342,9 @@ class SignConformerClassifier(_BasePoseSignModel):
         )
         self.pool = ActiveTemporalPooling(d_model, emb_dim=emb_dim, num_pool_heads=4, dropout=dropout_p)
         self.ood_head = nn.Linear(emb_dim, 1)
-        self.classifier = SubCenterCosineHead(
-            emb_dim, num_classes, num_subcenters=num_subcenters, s=s, m=m
-        )
+        self.classifier = SubCenterCosineHead(emb_dim, num_classes, num_subcenters=num_subcenters, s=s, m=m)
 
-    def encode_sequence(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    def encode_sequence(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         active_mask = self._extract_active_mask(x)
         T = x.shape[1]
         h = self.stem(x, active_mask) + self.pos_emb[:, :T, :]
@@ -400,11 +398,9 @@ class SignPyramidBiGRUClassifier(_BasePoseSignModel):
         self.skip_proj = nn.Linear(d_model, bi_dim) if d_model != bi_dim else nn.Identity()
         self.pool = ActiveTemporalPooling(bi_dim, emb_dim=emb_dim, num_pool_heads=4, dropout=dropout_p)
         self.ood_head = nn.Linear(emb_dim, 1)
-        self.classifier = SubCenterCosineHead(
-            emb_dim, num_classes, num_subcenters=num_subcenters, s=s, m=m
-        )
+        self.classifier = SubCenterCosineHead(emb_dim, num_classes, num_subcenters=num_subcenters, s=s, m=m)
 
-    def encode_sequence(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    def encode_sequence(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         active_mask = self._extract_active_mask(x)
         h = self.stem(x, active_mask)
         res_base = self.skip_proj(h)

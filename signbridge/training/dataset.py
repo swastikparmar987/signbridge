@@ -1,26 +1,27 @@
+from collections.abc import Callable
 from pathlib import Path
-from typing import List, Dict, Optional, Callable, Tuple
+
 import numpy as np
 import pandas as pd
 import torch
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import DataLoader, Dataset
 
-from signbridge.preprocessing.normalize import normalize_sequence
 from signbridge.preprocessing.features import build_xyz_velocity_features
+from signbridge.preprocessing.normalize import normalize_sequence
+from signbridge.training.augmentations import LandmarkAugmentor
 from signbridge.training.config import (
-    SPLITS_DIR,
     CACHE_DIR,
+    SPLITS_DIR,
+    AugmentationConfig,
     load_demo_glosses,
     load_full_glosses,
-    AugmentationConfig,
 )
-from signbridge.training.augmentations import LandmarkAugmentor
 
 
 class ASLCitizen50Dataset(Dataset):
     """
     SignBridge 50-Class Isolated ASL Dataset.
-    
+
     Reads pre-extracted landmark caches from landmark_cache_full,
     strictly filters samples to the 50 target demo glosses,
     maps labels to 0..49 (alphabetically ordered),
@@ -30,10 +31,10 @@ class ASLCitizen50Dataset(Dataset):
     def __init__(
         self,
         split: str,
-        splits_dir: Optional[Path] = None,
-        cache_dir: Optional[Path] = None,
-        class_names: Optional[List[str]] = None,
-        augmentor: Optional[Callable[[np.ndarray], np.ndarray]] = None,
+        splits_dir: Path | None = None,
+        cache_dir: Path | None = None,
+        class_names: list[str] | None = None,
+        augmentor: Callable[[np.ndarray], np.ndarray] | None = None,
         is_training: bool = False,
     ):
         self.split = split.lower()
@@ -58,29 +59,30 @@ class ASLCitizen50Dataset(Dataset):
 
         # Class vocabulary & mapping (sorted alphabetically 0..49)
         self.class_names = class_names or load_demo_glosses()
-        self.gloss_to_idx: Dict[str, int] = {g: i for i, g in enumerate(self.class_names)}
-        self.idx_to_gloss: Dict[int, str] = {i: g for i, g in enumerate(self.class_names)}
+        self.gloss_to_idx: dict[str, int] = {g: i for i, g in enumerate(self.class_names)}
+        self.idx_to_gloss: dict[int, str] = dict(enumerate(self.class_names))
 
         # Load and filter dataframe
         raw_df = pd.read_csv(csv_file)
         target_set = set(self.class_names)
-        
+
         # Keep track of original CSV row indices for cache lookup
         filtered_indices = [
-            i for i, gloss in enumerate(raw_df["Gloss"])
+            i
+            for i, gloss in enumerate(raw_df["Gloss"])
             if gloss in target_set and (self.split_cache_dir / f"{i}.npy").exists()
         ]
-        
+
         self.dataframe = raw_df.iloc[filtered_indices].reset_index(drop=True)
         self.cache_indices = filtered_indices
 
     def __len__(self) -> int:
         return len(self.cache_indices)
 
-    def __getitem__(self, index: int) -> Tuple[torch.Tensor, torch.Tensor]:
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
         row_idx = self.cache_indices[index]
         cache_path = self.split_cache_dir / f"{row_idx}.npy"
-        
+
         # 1. Load raw landmarks: shape (32, 42, 3) or (32, 126)
         raw_landmarks = np.load(cache_path).astype(np.float32)
         if raw_landmarks.ndim == 2 and raw_landmarks.shape[1] == 126:
@@ -91,7 +93,7 @@ class ASLCitizen50Dataset(Dataset):
             raw_landmarks = self.augmentor(raw_landmarks)
 
         # 3. Verified Normalization (single source of truth)
-        normalized = normalize_sequence(raw_landmarks) # shape (32, 42, 3)
+        normalized = normalize_sequence(raw_landmarks)  # shape (32, 42, 3)
 
         # 4. Reshape to GRU model input (32, 126)
         features = normalized.reshape(32, 126).astype(np.float32)
@@ -113,10 +115,10 @@ def seed_worker(worker_id: int):
 
 def create_dataloaders(
     batch_size: int = 32,
-    augmentation_config: Optional[AugmentationConfig] = None,
+    augmentation_config: AugmentationConfig | None = None,
     num_workers: int = 0,
     seed: int = 42,
-) -> Tuple[DataLoader, DataLoader, DataLoader, List[str]]:
+) -> tuple[DataLoader, DataLoader, DataLoader, list[str]]:
     """
     Factory function to create train, val, and test DataLoaders for the 50-class task.
     """
@@ -182,7 +184,7 @@ def create_dataloaders(
 class ASLCitizenFullDataset(Dataset):
     """
     SignBridge Full 2,731-Class ASL Dataset.
-    
+
     Reads pre-extracted landmark caches from landmark_cache_full,
     uses the complete 2,731 gloss vocabulary sorted alphabetically,
     and applies the verified normalize_sequence() pipeline.
@@ -191,10 +193,10 @@ class ASLCitizenFullDataset(Dataset):
     def __init__(
         self,
         split: str,
-        splits_dir: Optional[Path] = None,
-        cache_dir: Optional[Path] = None,
-        class_names: Optional[List[str]] = None,
-        augmentor: Optional[Callable[[np.ndarray], np.ndarray]] = None,
+        splits_dir: Path | None = None,
+        cache_dir: Path | None = None,
+        class_names: list[str] | None = None,
+        augmentor: Callable[[np.ndarray], np.ndarray] | None = None,
         is_training: bool = False,
     ):
         self.split = split.lower()
@@ -215,13 +217,13 @@ class ASLCitizenFullDataset(Dataset):
                 raise FileNotFoundError(f"Cache dir not found: {self.split_cache_dir}")
 
         self.class_names = class_names or load_full_glosses(self.splits_dir)
-        self.gloss_to_idx: Dict[str, int] = {g: i for i, g in enumerate(self.class_names)}
+        self.gloss_to_idx: dict[str, int] = {g: i for i, g in enumerate(self.class_names)}
         self.dataframe = pd.read_csv(csv_file)
 
     def __len__(self) -> int:
         return len(self.dataframe)
 
-    def __getitem__(self, index: int) -> Tuple[torch.Tensor, torch.Tensor]:
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
         cache_path = self.split_cache_dir / f"{index}.npy"
         raw_landmarks = np.load(cache_path).astype(np.float32)
         if raw_landmarks.ndim == 2 and raw_landmarks.shape[1] == 126:
@@ -245,7 +247,7 @@ class ASLCitizenFullDataset(Dataset):
 class ASLCitizenFullDatasetVelocity(Dataset):
     """
     SignBridge Full 2,731-Class ASL Dataset with Position + Velocity features.
-    
+
     Reads pre-extracted landmark caches from landmark_cache_full,
     uses the complete 2,731 gloss vocabulary sorted alphabetically,
     computes velocity features (frame-to-frame differences),
@@ -255,14 +257,15 @@ class ASLCitizenFullDatasetVelocity(Dataset):
     def __init__(
         self,
         split: str,
-        splits_dir: Optional[Path] = None,
-        cache_dir: Optional[Path] = None,
-        class_names: Optional[List[str]] = None,
-        augmentor: Optional[Callable[[np.ndarray], np.ndarray]] = None,
+        splits_dir: Path | None = None,
+        cache_dir: Path | None = None,
+        class_names: list[str] | None = None,
+        augmentor: Callable[[np.ndarray], np.ndarray] | None = None,
         use_skeleton_warp: bool = False,
         is_training: bool = False,
     ):
-        from signbridge.training.config import SPLITS_DIR, CACHE_DIR, load_full_glosses
+        from signbridge.training.config import CACHE_DIR, SPLITS_DIR, load_full_glosses
+
         self.split = split.lower()
         self.splits_dir = Path(splits_dir or SPLITS_DIR)
         self.cache_dir = Path(cache_dir or CACHE_DIR)
@@ -282,13 +285,13 @@ class ASLCitizenFullDatasetVelocity(Dataset):
                 raise FileNotFoundError(f"Cache dir not found: {self.split_cache_dir}")
 
         self.class_names = class_names or load_full_glosses(self.splits_dir)
-        self.gloss_to_idx: Dict[str, int] = {g: i for i, g in enumerate(self.class_names)}
+        self.gloss_to_idx: dict[str, int] = {g: i for i, g in enumerate(self.class_names)}
         self.dataframe = pd.read_csv(csv_file)
 
     def __len__(self) -> int:
         return len(self.dataframe)
 
-    def __getitem__(self, index: int) -> Tuple[torch.Tensor, torch.Tensor]:
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
         cache_path = self.split_cache_dir / f"{index}.npy"
         raw_landmarks = np.load(cache_path).astype(np.float32)
         if raw_landmarks.ndim == 2 and raw_landmarks.shape[1] == 126:
@@ -297,6 +300,7 @@ class ASLCitizenFullDatasetVelocity(Dataset):
         # 1. Kinematic Skeleton Warp Augmentation (training only)
         if self.is_training and self.use_skeleton_warp:
             from signbridge.preprocessing.skeleton_augment import apply_skeleton_warp
+
             raw_landmarks = apply_skeleton_warp(raw_landmarks, scale_min=0.85, scale_max=1.15)
 
         # 2. General Landmark Augmentations (training only)
@@ -320,11 +324,11 @@ class ASLCitizenFullDatasetVelocity(Dataset):
 
 def create_velocity_dataloaders(
     batch_size: int = 128,
-    augmentation_config: Optional[AugmentationConfig] = None,
+    augmentation_config: AugmentationConfig | None = None,
     use_skeleton_warp: bool = False,
     num_workers: int = 0,
     seed: int = 42,
-) -> Tuple[DataLoader, DataLoader, DataLoader, List[str]]:
+) -> tuple[DataLoader, DataLoader, DataLoader, list[str]]:
     """
     Factory function to create train, val, and test DataLoaders for the full 2,731-class task with velocity features.
     """
@@ -392,10 +396,10 @@ def create_velocity_dataloaders(
 
 def create_full_dataloaders(
     batch_size: int = 32,
-    augmentation_config: Optional[AugmentationConfig] = None,
+    augmentation_config: AugmentationConfig | None = None,
     num_workers: int = 0,
     seed: int = 42,
-) -> Tuple[DataLoader, DataLoader, DataLoader, List[str]]:
+) -> tuple[DataLoader, DataLoader, DataLoader, list[str]]:
     """
     Factory function to create train, val, and test DataLoaders for the full 2,731-class task.
     """
@@ -461,7 +465,7 @@ def create_full_dataloaders(
 class ASLCitizenFullDatasetSTGCN(Dataset):
     """
     SignBridge Full 2,731-Class ASL Dataset for ST-GCN Model.
-    
+
     Returns landmark tensors formatted as (C=3, T=32, V=42)
     with optional kinematic skeleton warp augmentation.
     """
@@ -469,14 +473,15 @@ class ASLCitizenFullDatasetSTGCN(Dataset):
     def __init__(
         self,
         split: str,
-        splits_dir: Optional[Path] = None,
-        cache_dir: Optional[Path] = None,
-        class_names: Optional[List[str]] = None,
-        augmentor: Optional[Callable[[np.ndarray], np.ndarray]] = None,
+        splits_dir: Path | None = None,
+        cache_dir: Path | None = None,
+        class_names: list[str] | None = None,
+        augmentor: Callable[[np.ndarray], np.ndarray] | None = None,
         use_skeleton_warp: bool = False,
         is_training: bool = False,
     ):
-        from signbridge.training.config import SPLITS_DIR, CACHE_DIR, load_full_glosses
+        from signbridge.training.config import CACHE_DIR, SPLITS_DIR, load_full_glosses
+
         self.split = split.lower()
         self.splits_dir = Path(splits_dir or SPLITS_DIR)
         self.cache_dir = Path(cache_dir or CACHE_DIR)
@@ -496,13 +501,13 @@ class ASLCitizenFullDatasetSTGCN(Dataset):
                 raise FileNotFoundError(f"Cache dir not found: {self.split_cache_dir}")
 
         self.class_names = class_names or load_full_glosses(self.splits_dir)
-        self.gloss_to_idx: Dict[str, int] = {g: i for i, g in enumerate(self.class_names)}
+        self.gloss_to_idx: dict[str, int] = {g: i for i, g in enumerate(self.class_names)}
         self.dataframe = pd.read_csv(csv_file)
 
     def __len__(self) -> int:
         return len(self.dataframe)
 
-    def __getitem__(self, index: int) -> Tuple[torch.Tensor, torch.Tensor]:
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
         cache_path = self.split_cache_dir / f"{index}.npy"
         raw_landmarks = np.load(cache_path).astype(np.float32)
         if raw_landmarks.ndim == 2 and raw_landmarks.shape[1] == 126:
@@ -511,6 +516,7 @@ class ASLCitizenFullDatasetSTGCN(Dataset):
         # 1. Kinematic Skeleton Warp Augmentation (training only)
         if self.is_training and self.use_skeleton_warp:
             from signbridge.preprocessing.skeleton_augment import apply_skeleton_warp
+
             raw_landmarks = apply_skeleton_warp(raw_landmarks, scale_min=0.85, scale_max=1.15)
 
         # 2. General Landmark Augmentations (training only)
@@ -534,11 +540,11 @@ class ASLCitizenFullDatasetSTGCN(Dataset):
 
 def create_stgcn_dataloaders(
     batch_size: int = 128,
-    augmentation_config: Optional[AugmentationConfig] = None,
+    augmentation_config: AugmentationConfig | None = None,
     use_skeleton_warp: bool = True,
     num_workers: int = 0,
     seed: int = 42,
-) -> Tuple[DataLoader, DataLoader, DataLoader, List[str]]:
+) -> tuple[DataLoader, DataLoader, DataLoader, list[str]]:
     """
     Factory function to create train, val, and test DataLoaders for ST-GCN (C=3, T=32, V=42).
     """
@@ -607,7 +613,7 @@ def create_stgcn_dataloaders(
 class ASLCitizenFullDatasetEXP14(Dataset):
     """
     SignBridge Full 2,731-Class ASL Dataset for EXP14 (255D, 258D, or 261D).
-    
+
     Reads pre-extracted raw landmark caches from landmark_cache_full,
     applies optional skeleton warp and landmark augmentations during training,
     normalizes hand landmarks using normalize_sequence(), and constructs
@@ -618,15 +624,15 @@ class ASLCitizenFullDatasetEXP14(Dataset):
         self,
         split: str,
         feature_mode: str = "c",
-        splits_dir: Optional[Path] = None,
-        cache_dir: Optional[Path] = None,
-        class_names: Optional[List[str]] = None,
-        augmentor: Optional[Callable[[np.ndarray], np.ndarray]] = None,
+        splits_dir: Path | None = None,
+        cache_dir: Path | None = None,
+        class_names: list[str] | None = None,
+        augmentor: Callable[[np.ndarray], np.ndarray] | None = None,
         use_skeleton_warp: bool = False,
         is_training: bool = False,
     ):
-        from signbridge.training.config import SPLITS_DIR, CACHE_DIR, load_full_glosses
-        from signbridge.preprocessing.features import build_exp14_features
+        from signbridge.training.config import CACHE_DIR, SPLITS_DIR, load_full_glosses
+
         self.split = split.lower()
         self.feature_mode = feature_mode.lower()
         self.splits_dir = Path(splits_dir or SPLITS_DIR)
@@ -647,14 +653,15 @@ class ASLCitizenFullDatasetEXP14(Dataset):
                 raise FileNotFoundError(f"Cache dir not found: {self.split_cache_dir}")
 
         self.class_names = class_names or load_full_glosses(self.splits_dir)
-        self.gloss_to_idx: Dict[str, int] = {g: i for i, g in enumerate(self.class_names)}
+        self.gloss_to_idx: dict[str, int] = {g: i for i, g in enumerate(self.class_names)}
         self.dataframe = pd.read_csv(csv_file)
 
     def __len__(self) -> int:
         return len(self.dataframe)
 
-    def __getitem__(self, index: int) -> Tuple[torch.Tensor, torch.Tensor]:
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
         from signbridge.preprocessing.features import build_exp14_features
+
         cache_path = self.split_cache_dir / f"{index}.npy"
         raw_landmarks = np.load(cache_path).astype(np.float32)
         if raw_landmarks.ndim == 2 and raw_landmarks.shape[1] == 126:
@@ -663,6 +670,7 @@ class ASLCitizenFullDatasetEXP14(Dataset):
         # 1. Kinematic Skeleton Warp Augmentation (training only)
         if self.is_training and self.use_skeleton_warp:
             from signbridge.preprocessing.skeleton_augment import apply_skeleton_warp
+
             raw_landmarks = apply_skeleton_warp(raw_landmarks, scale_min=0.85, scale_max=1.15)
 
         # 2. General Landmark Augmentations (training only)
@@ -687,11 +695,11 @@ class ASLCitizenFullDatasetEXP14(Dataset):
 def create_exp14_dataloaders(
     feature_mode: str = "c",
     batch_size: int = 128,
-    augmentation_config: Optional[AugmentationConfig] = None,
+    augmentation_config: AugmentationConfig | None = None,
     use_skeleton_warp: bool = False,
     num_workers: int = 0,
     seed: int = 42,
-) -> Tuple[DataLoader, DataLoader, DataLoader, List[str]]:
+) -> tuple[DataLoader, DataLoader, DataLoader, list[str]]:
     """
     Factory function to create train, val, and test DataLoaders for EXP14.
     """
@@ -768,16 +776,16 @@ class ASLCitizenFullDatasetEXP15(Dataset):
     def __init__(
         self,
         split: str,
-        splits_dir: Optional[Path] = None,
-        cache_dir: Optional[Path] = None,
-        pose_cache_dir: Optional[Path] = None,
-        class_names: Optional[List[str]] = None,
-        augmentor: Optional[Callable[[np.ndarray], np.ndarray]] = None,
+        splits_dir: Path | None = None,
+        cache_dir: Path | None = None,
+        pose_cache_dir: Path | None = None,
+        class_names: list[str] | None = None,
+        augmentor: Callable[[np.ndarray], np.ndarray] | None = None,
         use_skeleton_warp: bool = False,
         is_training: bool = False,
     ):
-        from signbridge.training.config import SPLITS_DIR, CACHE_DIR, load_full_glosses, PROJECT_ROOT
-        from signbridge.preprocessing.features import build_exp15_features
+        from signbridge.training.config import CACHE_DIR, PROJECT_ROOT, SPLITS_DIR, load_full_glosses
+
         self.split = split.lower()
         self.splits_dir = Path(splits_dir or SPLITS_DIR)
         self.cache_dir = Path(cache_dir or CACHE_DIR)
@@ -795,14 +803,15 @@ class ASLCitizenFullDatasetEXP15(Dataset):
         self.split_pose_cache_dir = self.pose_cache_dir / split_cache_name
 
         self.class_names = class_names or load_full_glosses(self.splits_dir)
-        self.gloss_to_idx: Dict[str, int] = {g: i for i, g in enumerate(self.class_names)}
+        self.gloss_to_idx: dict[str, int] = {g: i for i, g in enumerate(self.class_names)}
         self.dataframe = pd.read_csv(csv_file)
 
     def __len__(self) -> int:
         return len(self.dataframe)
 
-    def __getitem__(self, index: int) -> Tuple[torch.Tensor, torch.Tensor]:
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
         from signbridge.preprocessing.features import build_exp15_features
+
         cache_path = self.split_cache_dir / f"{index}.npy"
         raw_landmarks = np.load(cache_path).astype(np.float32)
         if raw_landmarks.ndim == 2 and raw_landmarks.shape[1] == 126:
@@ -820,6 +829,7 @@ class ASLCitizenFullDatasetEXP15(Dataset):
         # 1. Kinematic Skeleton Warp Augmentation (training only)
         if self.is_training and self.use_skeleton_warp:
             from signbridge.preprocessing.skeleton_augment import apply_skeleton_warp
+
             raw_landmarks = apply_skeleton_warp(raw_landmarks, scale_min=0.85, scale_max=1.15)
 
         # 2. General Landmark Augmentations (training only)
@@ -843,11 +853,11 @@ class ASLCitizenFullDatasetEXP15(Dataset):
 
 def create_exp15_dataloaders(
     batch_size: int = 128,
-    augmentation_config: Optional[AugmentationConfig] = None,
+    augmentation_config: AugmentationConfig | None = None,
     use_skeleton_warp: bool = False,
     num_workers: int = 0,
     seed: int = 42,
-) -> Tuple[DataLoader, DataLoader, DataLoader, List[str]]:
+) -> tuple[DataLoader, DataLoader, DataLoader, list[str]]:
     """
     Factory function to create train, val, and test DataLoaders for EXP15.
     """

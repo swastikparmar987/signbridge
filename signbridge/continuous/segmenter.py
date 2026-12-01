@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
 
 import numpy as np
 
@@ -78,11 +77,7 @@ def resample_natural_cadence(
 
     max_scaled = int(round(n * max_upscale))
     scaled_n = min(target_len, max(n, max_scaled))
-    core = (
-        resample_sequence_aware(arr, target_len=scaled_n)
-        if scaled_n != n
-        else arr.copy()
-    )
+    core = resample_sequence_aware(arr, target_len=scaled_n) if scaled_n != n else arr.copy()
     if scaled_n >= target_len:
         return core
 
@@ -129,11 +124,11 @@ class KinematicStrokeSegmenter:
         self.reset()
 
     def reset(self) -> None:
-        self.frames: List[np.ndarray] = []
-        self.timestamps_ms: List[float] = []
-        self.raw_speeds: List[float] = []
-        self.ema_speeds: List[float] = []
-        self.hands_counts: List[int] = []
+        self.frames: list[np.ndarray] = []
+        self.timestamps_ms: list[float] = []
+        self.raw_speeds: list[float] = []
+        self.ema_speeds: list[float] = []
+        self.hands_counts: list[int] = []
 
         self.in_stroke: bool = False
         self.stroke_id: int = 0
@@ -142,14 +137,12 @@ class KinematicStrokeSegmenter:
         self.stroke_peak_speed: float = 0.0
         self.frames_since_tick: int = 0
         self.last_live_tick_ms: float = -1e9
-        self.rest_start_ms: Optional[float] = None
+        self.rest_start_ms: float | None = None
         self.emitted_pause_boundary: bool = False
         self.last_boundary_idx: int = -1
         self.total_frames: int = 0
 
-    def _frame_metrics(
-        self, cur: np.ndarray, prev: Optional[np.ndarray], rate_scale: float = 1.0
-    ) -> Tuple[int, float]:
+    def _frame_metrics(self, cur: np.ndarray, prev: np.ndarray | None, rate_scale: float = 1.0) -> tuple[int, float]:
         hands = 0
         palm_disp = 0.0
         local_disp = 0.0
@@ -175,7 +168,7 @@ class KinematicStrokeSegmenter:
         speed = 0.50 * palm_disp + 0.50 * local_disp
         return hands, speed
 
-    def _make_window(self, s_idx: int, e_idx: int, trigger: str) -> Optional[CandidateWindow]:
+    def _make_window(self, s_idx: int, e_idx: int, trigger: str) -> CandidateWindow | None:
         s_idx = max(0, s_idx)
         e_idx = min(len(self.frames), e_idx)
         span = e_idx - s_idx
@@ -202,9 +195,7 @@ class KinematicStrokeSegmenter:
             stroke_id=self.stroke_id,
         )
 
-    def push_frame(
-        self, frame: np.ndarray, ts_ms: Optional[float] = None
-    ) -> Tuple[List[CandidateWindow], bool]:
+    def push_frame(self, frame: np.ndarray, ts_ms: float | None = None) -> tuple[list[CandidateWindow], bool]:
         """
         Push a single (42, 3) frame into the stream segmenter.
         Returns (candidate_windows_to_evaluate, pause_finalized).
@@ -241,7 +232,7 @@ class KinematicStrokeSegmenter:
 
         cur_len = len(self.frames)
         cur_idx = cur_len - 1
-        windows: List[CandidateWindow] = []
+        windows: list[CandidateWindow] = []
         pause_finalized = False
 
         prev_raw = self.raw_speeds[-2] if len(self.raw_speeds) >= 2 else speed
@@ -276,16 +267,20 @@ class KinematicStrokeSegmenter:
         # Detect coarticulation dip boundary inside active continuous signing
         stroke_span = cur_len - self.stroke_start_idx
         stroke_elapsed_ms = (
-            float(ts_ms) - float(self.timestamps_ms[self.stroke_start_idx])
-            if self.stroke_start_idx < cur_len
-            else 0.0
+            float(ts_ms) - float(self.timestamps_ms[self.stroke_start_idx]) if self.stroke_start_idx < cur_len else 0.0
         )
         since_boundary_ms = (
             float(ts_ms) - float(self.timestamps_ms[self.last_boundary_idx])
             if 0 <= self.last_boundary_idx < cur_len
             else 1e9
         )
-        if self.in_stroke and self.rest_start_ms is None and stroke_span >= 11 and stroke_elapsed_ms >= 580.0 and cur_len >= 4:
+        if (
+            self.in_stroke
+            and self.rest_start_ms is None
+            and stroke_span >= 11
+            and stroke_elapsed_ms >= 580.0
+            and cur_len >= 4
+        ):
             s_m2, s_m1, s_cur = self.ema_speeds[-3], self.ema_speeds[-2], self.ema_speeds[-1]
             is_local_min = (s_m1 < s_m2) and (s_m1 <= s_cur)
             deep_dip = s_m1 < max(self.motion_start_thresh * 0.90, 0.30 * self.stroke_peak_speed)
@@ -370,11 +365,11 @@ class KinematicStrokeSegmenter:
                 self.last_boundary_idx = cut_idx
                 self.stroke_id += 1
                 self.stroke_start_idx = max(0, cut_idx)
-                self.stroke_peak_speed = max(self.ema_speeds[self.stroke_start_idx:], default=ema)
+                self.stroke_peak_speed = max(self.ema_speeds[self.stroke_start_idx :], default=ema)
 
         return windows, pause_finalized
 
-    def flush_pending(self) -> List[CandidateWindow]:
+    def flush_pending(self) -> list[CandidateWindow]:
         """Force flush any unclosed active tail window (e.g., at end-of-stream)."""
         if not self.in_stroke or not self.frames:
             return []

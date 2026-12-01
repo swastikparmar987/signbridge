@@ -7,7 +7,6 @@ landmark_cache_packed/ for ultra-fast in-RAM / memory-mapped training and evalua
 import json
 import time
 from pathlib import Path
-from typing import List
 
 import numpy as np
 import pandas as pd
@@ -27,7 +26,7 @@ def pack_split(split_csv_name: str, cache_subdir: str, out_prefix: str, gloss_to
     t0 = time.perf_counter()
     x_arr = np.empty((n, 32, 42, 3), dtype=np.float32)
     y_arr = np.empty((n,), dtype=np.int64)
-    signers: List[str] = df["Participant ID"].astype(str).tolist()
+    signers: list[str] = df["Participant ID"].astype(str).tolist()
     unique_signers = sorted(set(signers))
     signer_to_idx = {s: i for i, s in enumerate(unique_signers)}
     s_arr = np.array([signer_to_idx[s] for s in signers], dtype=np.int32)

@@ -1,26 +1,23 @@
-import json
 from pathlib import Path
-from typing import Dict, Any, Optional
-import torch
-from torch.utils.data import DataLoader
+from typing import Any
 
-from signbridge.inference.model import GRUClassifier, load_signbridge_model, get_default_device
+import torch
+
+from signbridge.inference.model import GRUClassifier, load_signbridge_model
 from signbridge.training.config import (
-    load_demo_glosses,
-    load_full_glosses,
     PRETRAINED_CHECKPOINT,
     get_device,
+    load_demo_glosses,
 )
-from signbridge.training.dataset import create_dataloaders, create_full_dataloaders, create_velocity_dataloaders
+from signbridge.training.dataset import create_dataloaders, create_full_dataloaders
 from signbridge.training.metrics import compute_comprehensive_metrics
-from signbridge.preprocessing.normalize import normalize_sequence
 
 
 def evaluate_50_model(
     checkpoint_path: Path | str,
-    device: Optional[torch.device] = None,
+    device: torch.device | None = None,
     batch_size: int = 32,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Evaluate a 50-class trained model checkpoint on the untouched test split.
     """
@@ -68,10 +65,10 @@ def evaluate_50_model(
 
 def evaluate_full_model(
     checkpoint_path: Path | str,
-    device: Optional[torch.device] = None,
+    device: torch.device | None = None,
     batch_size: int = 256,
     input_size: int = 126,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Evaluate a full 2,731-class trained model checkpoint on the complete untouched test split (32,941 samples).
     Supports both GRUClassifier and BiGRUAttentionPoolingClassifier.
@@ -90,9 +87,11 @@ def evaluate_full_model(
 
     if arch == "STGCNArcFaceClassifier" or hasattr(model, "block1"):
         from signbridge.training.dataset import create_stgcn_dataloaders
+
         _, _, test_loader, _ = create_stgcn_dataloaders(batch_size=batch_size, num_workers=0, use_skeleton_warp=False)
     elif model_input_size > 126:
         from signbridge.training.dataset import create_velocity_dataloaders
+
         _, _, test_loader, _ = create_velocity_dataloaders(batch_size=batch_size, num_workers=0)
     else:
         _, _, test_loader, _ = create_full_dataloaders(batch_size=batch_size, num_workers=0)
@@ -119,11 +118,10 @@ def evaluate_full_model(
     return metrics
 
 
-
 def evaluate_baseline_2731_on_demo_test(
-    baseline_checkpoint: Optional[Path] = None,
-    device: Optional[torch.device] = None,
-) -> Dict[str, Any]:
+    baseline_checkpoint: Path | None = None,
+    device: torch.device | None = None,
+) -> dict[str, Any]:
     """
     Evaluate the existing 2731-class baseline model on the exact same 50-class test subset.
     Computes both full 2731-space metrics and restricted 50-space metrics for complete rigor.
@@ -137,7 +135,7 @@ def evaluate_baseline_2731_on_demo_test(
 
     demo_class_names = load_demo_glosses()
     demo_indices_in_2731 = [class_to_idx_2731[g] for g in demo_class_names]
-    target_idx_to_demo_idx = {idx_2731: i for i, idx_2731 in enumerate(demo_indices_in_2731)}
+    {idx_2731: i for i, idx_2731 in enumerate(demo_indices_in_2731)}
 
     # Get test dataset
     _, _, test_loader, _ = create_dataloaders(batch_size=32)
@@ -147,17 +145,13 @@ def evaluate_baseline_2731_on_demo_test(
     correct_top3_2731 = 0
     correct_top5_2731 = 0
 
-    correct_top1_restricted = 0
-    correct_top3_restricted = 0
-    correct_top5_restricted = 0
-
     all_demo_logits = []
     all_targets = []
 
     with torch.no_grad():
         for x, y in test_loader:
             x = x.to(device)
-            logits_2731 = model(x) # (B, 2731)
+            logits_2731 = model(x)  # (B, 2731)
 
             # 2731 top-k calculation
             for b in range(logits_2731.size(0)):

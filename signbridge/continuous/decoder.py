@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 
 @dataclass
@@ -9,7 +9,7 @@ class EmittedToken:
     t0_ms: float
     t1_ms: float
     trigger: str
-    top_k: List[Dict[str, Any]] = field(default_factory=list)
+    top_k: list[dict[str, Any]] = field(default_factory=list)
     ood_prob: float = 1.0
     stroke_id: int = 0
 
@@ -43,10 +43,10 @@ class ContinuousLatticeDecoder:
         self.reset_utterance()
 
     def reset_utterance(self) -> None:
-        self.tokens: List[EmittedToken] = []
-        self.live_candidate: Optional[Dict[str, Any]] = None
-        self._recent_votes: List[Tuple[str, float, float, float, List[Dict[str, Any]]]] = []
-        self._best_stroke_vote: Optional[Tuple[int, str, float, float, float, List[Dict[str, Any]], float]] = None
+        self.tokens: list[EmittedToken] = []
+        self.live_candidate: dict[str, Any] | None = None
+        self._recent_votes: list[tuple[str, float, float, float, list[dict[str, Any]]]] = []
+        self._best_stroke_vote: tuple[int, str, float, float, float, list[dict[str, Any]], float] | None = None
         self._paused_since_last_token: bool = False
         self._last_commit_t1_ms: float = -1e9
         self._last_boundary_commit_t0_ms: float = -1e9
@@ -56,7 +56,7 @@ class ContinuousLatticeDecoder:
         if self.tokens:
             self._paused_since_last_token = True
 
-    def _valid_candidates(self, top_k: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _valid_candidates(self, top_k: list[dict[str, Any]]) -> list[dict[str, Any]]:
         out = []
         for item in top_k:
             g = str(item.get("gloss", "")).strip()
@@ -73,9 +73,7 @@ class ContinuousLatticeDecoder:
             return True
         if self._paused_since_last_token and (t1_ms - prev.t1_ms) >= 350.0:
             return False
-        if (t0_ms - prev.t1_ms) < self.min_inter_repeat_rest_ms and (t1_ms - prev.t1_ms) < 1400.0:
-            return True
-        return False
+        return bool(t0_ms - prev.t1_ms < self.min_inter_repeat_rest_ms and t1_ms - prev.t1_ms < 1400.0)
 
     def _can_emit(self, gloss: str, t0_ms: float, t1_ms: float, trigger: str, conf: float, stroke_id: int) -> bool:
         if len(self.tokens) >= self.max_utterance_tokens:
@@ -101,7 +99,7 @@ class ContinuousLatticeDecoder:
         t0_ms: float,
         t1_ms: float,
         trigger: str,
-        top_k: List[Dict[str, Any]],
+        top_k: list[dict[str, Any]],
         ood_prob: float,
         stroke_id: int,
     ) -> EmittedToken:
@@ -124,7 +122,7 @@ class ContinuousLatticeDecoder:
 
     def _try_fallback_stroke_commit(
         self, stroke_id: int, t1_ms: float, trigger: str, min_fallback_conf: float
-    ) -> Optional[EmittedToken]:
+    ) -> EmittedToken | None:
         vote = self._best_stroke_vote
         if vote is None or vote[0] != stroke_id or vote[2] < min_fallback_conf:
             return None
@@ -135,8 +133,8 @@ class ContinuousLatticeDecoder:
         return self._commit_token(b_gloss, b_conf, b_t0, t1_ms, trigger, b_topk, b_ood, b_sid)
 
     def _make_live_candidate(
-        self, gloss: str, conf: float, t0_ms: float, t1_ms: float, trigger: str, top_k: List[Dict[str, Any]]
-    ) -> Dict[str, Any]:
+        self, gloss: str, conf: float, t0_ms: float, t1_ms: float, trigger: str, top_k: list[dict[str, Any]]
+    ) -> dict[str, Any]:
         return {
             "gloss": gloss,
             "confidence": round(conf, 4),
@@ -151,9 +149,9 @@ class ContinuousLatticeDecoder:
         t0_ms: float,
         t1_ms: float,
         trigger: str,
-        pred: Dict[str, Any],
+        pred: dict[str, Any],
         stroke_id: int = 0,
-    ) -> Optional[EmittedToken]:
+    ) -> EmittedToken | None:
         is_no_sign = bool(pred.get("is_no_sign", False))
         ood_prob = float(pred.get("ood_prob", 1.0))
         top_k = self._valid_candidates(pred.get("top_k", []))
@@ -209,7 +207,11 @@ class ContinuousLatticeDecoder:
         self.live_candidate = self._make_live_candidate(gloss, conf, t0_ms, t1_ms, trigger, top_k)
 
         # Update confidence/bounds when same gloss continues within same sign stroke
-        if self.tokens and self.tokens[-1].gloss == gloss and self._is_same_word_continuation(self.tokens[-1], t0_ms, t1_ms, stroke_id):
+        if (
+            self.tokens
+            and self.tokens[-1].gloss == gloss
+            and self._is_same_word_continuation(self.tokens[-1], t0_ms, t1_ms, stroke_id)
+        ):
             if conf > self.tokens[-1].confidence:
                 self.tokens[-1].confidence = conf
                 self.tokens[-1].top_k = top_k[:3]
@@ -219,7 +221,7 @@ class ContinuousLatticeDecoder:
                 self._paused_since_last_token = True
             return None
 
-        emitted: Optional[EmittedToken] = None
+        emitted: EmittedToken | None = None
         if is_boundary:
             # Refine an earlier tentative live_tail commit on the exact same stroke if boundary disagrees
             if (
@@ -250,9 +252,8 @@ class ContinuousLatticeDecoder:
             span_ms = t1_ms - t0_ms
             mature_tail = span_ms >= 500.0
             should_commit = (
-                (mature_tail and len(recent_matches) >= self.consensus_hits and avg_conf >= self.min_conf)
-                or (span_ms >= 260.0 and conf >= self.high_conf_instant)
-            )
+                mature_tail and len(recent_matches) >= self.consensus_hits and avg_conf >= self.min_conf
+            ) or (span_ms >= 260.0 and conf >= self.high_conf_instant)
             if should_commit:
                 if (
                     self.tokens
@@ -279,8 +280,8 @@ class ContinuousLatticeDecoder:
             self.note_pause_gap()
         return emitted
 
-    def get_glosses(self) -> List[str]:
+    def get_glosses(self) -> list[str]:
         return [t.gloss for t in self.tokens]
 
-    def get_hypotheses(self) -> List[List[Dict[str, Any]]]:
+    def get_hypotheses(self) -> list[list[dict[str, Any]]]:
         return [t.top_k[:3] for t in self.tokens]

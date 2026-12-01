@@ -18,9 +18,9 @@ from signbridge.inference.model import BiGRUArcFaceClassifier
 from signbridge.preprocessing.features import build_xyz_velocity_features
 from signbridge.preprocessing.normalize import normalize_sequence
 from signbridge.training.config import (
-    AugmentationConfig,
     CACHE_DIR,
     FULL_OUTPUT_DIR,
+    AugmentationConfig,
     get_device,
     load_full_glosses,
     set_seed,
@@ -121,9 +121,7 @@ def main():
         temporal_speed_range=(0.95, 1.05),
         temporal_jitter_frames=1,
     )
-    train_loader, val_loader, _, _ = create_velocity_dataloaders(
-        batch_size=128, augmentation_config=aug, seed=42
-    )
+    train_loader, val_loader, _, _ = create_velocity_dataloaders(batch_size=128, augmentation_config=aug, seed=42)
     model = BiGRUArcFaceClassifier(
         input_size=252,
         hidden_size=256,

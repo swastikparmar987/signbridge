@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Optional
+
 import numpy as np
 
 NUM_FRAMES = 32
@@ -7,14 +7,14 @@ NUM_LANDMARKS = 42
 NUM_COORDS = 3
 
 
-def get_sampled_frame_indices(total_frames: int, num_frames: int = 32) -> Optional[np.ndarray]:
+def get_sampled_frame_indices(total_frames: int, num_frames: int = 32) -> np.ndarray | None:
     """
     Uniformly sample num_frames indices from total_frames.
-    
+
     Args:
         total_frames: Integer frame count of video
         num_frames: Target sequence length (default 32)
-        
+
     Returns:
         np.ndarray of frame indices or None if total_frames <= 0.
     """
@@ -43,8 +43,8 @@ def stabilize_hand_sequence(
         return seq
 
     T = seq.shape[0]
-    anchor0: Optional[np.ndarray] = None
-    anchor1: Optional[np.ndarray] = None
+    anchor0: np.ndarray | None = None
+    anchor1: np.ndarray | None = None
     last0 = -999
     last1 = -999
 
@@ -104,9 +104,9 @@ def stabilize_hand_sequence(
                 if 1 <= gap <= max_gap:
                     for step in range(1, gap + 1):
                         alpha = step / float(gap + 1)
-                        seq[t_start + step, offset : offset + 21] = (
-                            (1.0 - alpha) * hand_slice[t_start] + alpha * hand_slice[t_end]
-                        )
+                        seq[t_start + step, offset : offset + 21] = (1.0 - alpha) * hand_slice[
+                            t_start
+                        ] + alpha * hand_slice[t_end]
 
     return seq
 
@@ -201,15 +201,15 @@ def extract_hand_sequence(
 ) -> np.ndarray:
     """
     Extract raw hand landmarks (32, 42, 3) from a video using OpenCV and MediaPipe.
-    
+
     Hands are ordered left-to-right by wrist x-coordinate.
     Missing hands or missing frames are filled with zeros.
-    
+
     Args:
         video_path: Path to video file
         num_frames: Target frame count (default 32)
         min_detection_confidence: MediaPipe Hands detection threshold
-        
+
     Returns:
         np.ndarray of shape (num_frames, 42, 3), float32.
     """
@@ -278,4 +278,3 @@ def extract_hand_sequence(
     cap.release()
     arr = np.array(sequence, dtype=np.float32)
     return stabilize_hand_sequence(arr) if stabilize else arr
-

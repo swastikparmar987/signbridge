@@ -4,9 +4,8 @@ import math
 import sys
 import time
 from pathlib import Path
-from typing import Tuple, List, Dict, Any
+
 import numpy as np
-import pandas as pd
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
@@ -14,18 +13,16 @@ from torch.utils.data import DataLoader
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from signbridge.inference.model import load_signbridge_model, Exp11AdapterClassifier, BiGRUArcFaceClassifier
+from sklearn.metrics import f1_score
+
+from signbridge.inference.model import Exp11AdapterClassifier, load_signbridge_model
 from signbridge.training.config import (
-    SPLITS_DIR,
-    CACHE_DIR,
     FULL_OUTPUT_DIR,
-    load_full_glosses,
-    set_seed,
-    get_device,
     AugmentationConfig,
+    get_device,
+    set_seed,
 )
 from signbridge.training.dataset import create_exp14_dataloaders
-from sklearn.metrics import f1_score
 
 PRETRAINED_CHECKPOINT = PROJECT_ROOT / "trained_models" / "production" / "best_model.pth"
 
@@ -34,7 +31,9 @@ EXP13_BASELINE_TOP5 = 76.33
 EXP13_BASELINE_MACRO_F1 = 50.26
 
 
-def zero_drift_sanity_check(exp13_model: nn.Module, exp14_model: nn.Module, device: torch.device, input_size: int) -> float:
+def zero_drift_sanity_check(
+    exp13_model: nn.Module, exp14_model: nn.Module, device: torch.device, input_size: int
+) -> float:
     """
     Verify zero-drift initialization: max absolute difference between EXP13 output
     and EXP14 output (with new features zeroed out) must be < 1e-6.
@@ -56,7 +55,9 @@ def zero_drift_sanity_check(exp13_model: nn.Module, exp14_model: nn.Module, devi
     return max_diff
 
 
-def train_epoch_stage1(model: nn.Module, dataloader: DataLoader, optimizer: torch.optim.Optimizer, device: torch.device) -> float:
+def train_epoch_stage1(
+    model: nn.Module, dataloader: DataLoader, optimizer: torch.optim.Optimizer, device: torch.device
+) -> float:
     model.train()
     # Ensure backbone stays in eval mode during freeze phase
     model.backbone.eval()
@@ -81,7 +82,9 @@ def train_epoch_stage1(model: nn.Module, dataloader: DataLoader, optimizer: torc
     return total_loss / max(1, num_batches)
 
 
-def train_epoch_stage2(model: nn.Module, dataloader: DataLoader, optimizer: torch.optim.Optimizer, device: torch.device) -> float:
+def train_epoch_stage2(
+    model: nn.Module, dataloader: DataLoader, optimizer: torch.optim.Optimizer, device: torch.device
+) -> float:
     model.train()
     total_loss = 0.0
     num_batches = 0
@@ -104,7 +107,7 @@ def train_epoch_stage2(model: nn.Module, dataloader: DataLoader, optimizer: torc
     return total_loss / max(1, num_batches)
 
 
-def evaluate_model(model: nn.Module, dataloader: DataLoader, device: torch.device) -> Tuple[float, float, float, float]:
+def evaluate_model(model: nn.Module, dataloader: DataLoader, device: torch.device) -> tuple[float, float, float, float]:
     model.eval()
     all_preds = []
     all_targets = []
@@ -171,12 +174,12 @@ def run_exp14(exp_code: str, eval_only: bool = False):
     output_dir.mkdir(parents=True, exist_ok=True)
     best_model_path = output_dir / "best_model.pth"
 
-    print(f"\n==================================================", flush=True)
+    print("\n==================================================", flush=True)
     print(f"  RUNNING {exp_name.upper()}", flush=True)
     print(f"  Description: {description}", flush=True)
     print(f"  Input Dim: {input_size}D", flush=True)
     print(f"  Output Dir: {output_dir}", flush=True)
-    print(f"==================================================\n", flush=True)
+    print("==================================================\n", flush=True)
 
     # 1. Load Pretrained EXP13 Model
     print(f"Loading pretrained EXP13 checkpoint from: {PRETRAINED_CHECKPOINT}", flush=True)
@@ -201,7 +204,9 @@ def run_exp14(exp_code: str, eval_only: bool = False):
     # 3. Perform ZERO-DRIFT SANITY CHECK
     max_drift = zero_drift_sanity_check(exp13_model, exp14_model, device, input_size)
     if max_drift >= 1e-6:
-        raise RuntimeError(f"CRITICAL ERROR: Zero-drift check failed with max_diff = {max_drift:.10e} >= 1e-6! Aborting training.")
+        raise RuntimeError(
+            f"CRITICAL ERROR: Zero-drift check failed with max_diff = {max_drift:.10e} >= 1e-6! Aborting training."
+        )
     print(f"PASSED Zero-Drift Sanity Check! (max_diff = {max_drift:.10e})\n", flush=True)
 
     # 4. Create DataLoaders
@@ -221,7 +226,10 @@ def run_exp14(exp_code: str, eval_only: bool = False):
         num_workers=0,
         seed=42,
     )
-    print(f"DataLoaders created: Train batches={len(train_loader)}, Val batches={len(val_loader)}, Test batches={len(test_loader)}\n", flush=True)
+    print(
+        f"DataLoaders created: Train batches={len(train_loader)}, Val batches={len(val_loader)}, Test batches={len(test_loader)}\n",
+        flush=True,
+    )
 
     start_time = time.time()
     best_val_top1 = 0.0
@@ -245,24 +253,30 @@ def run_exp14(exp_code: str, eval_only: bool = False):
             loss = train_epoch_stage1(exp14_model, train_loader, opt_stage1, device)
             val_top1, val_top3, val_top5, val_f1 = evaluate_model(exp14_model, val_loader, device)
 
-            print(f"Stage 1 Epoch {epoch:2d}/5 | Loss: {loss:.4f} | Val Top-1: {val_top1:.2f}% | Val Top-5: {val_top5:.2f}% | Val F1: {val_f1:.2f}%", flush=True)
+            print(
+                f"Stage 1 Epoch {epoch:2d}/5 | Loss: {loss:.4f} | Val Top-1: {val_top1:.2f}% | Val Top-5: {val_top5:.2f}% | Val F1: {val_f1:.2f}%",
+                flush=True,
+            )
 
             if val_top1 > best_val_top1:
                 best_val_top1 = val_top1
-                torch.save({
-                    "model_state_dict": exp14_model.state_dict(),
-                    "input_size": input_size,
-                    "hidden_size": 256,
-                    "num_layers": 2,
-                    "num_classes": len(class_names),
-                    "class_names": class_names,
-                    "architecture": "Exp11AdapterClassifier",
-                    "val_top1": val_top1,
-                    "val_top5": val_top5,
-                    "val_macro_f1": val_f1,
-                    "stage": 1,
-                    "epoch": epoch,
-                }, best_model_path)
+                torch.save(
+                    {
+                        "model_state_dict": exp14_model.state_dict(),
+                        "input_size": input_size,
+                        "hidden_size": 256,
+                        "num_layers": 2,
+                        "num_classes": len(class_names),
+                        "class_names": class_names,
+                        "architecture": "Exp11AdapterClassifier",
+                        "val_top1": val_top1,
+                        "val_top5": val_top5,
+                        "val_macro_f1": val_f1,
+                        "stage": 1,
+                        "epoch": epoch,
+                    },
+                    best_model_path,
+                )
 
         # 6. STAGE 2: Unfreeze Backbone, Differential Learning Rates (25 Epochs)
         print("\n--- STAGE 2: End-to-End Fine-Tuning (25 Epochs, Differential LR) ---", flush=True)
@@ -271,9 +285,12 @@ def run_exp14(exp_code: str, eval_only: bool = False):
 
         param_groups = [
             {"params": exp14_model.adapter.parameters(), "lr": 1e-4},
-            {"params": list(exp14_model.backbone.gru.parameters()) +
-                       list(exp14_model.backbone.attention_net.parameters()) +
-                       list(exp14_model.backbone.layer_norm.parameters()), "lr": 5e-6},
+            {
+                "params": list(exp14_model.backbone.gru.parameters())
+                + list(exp14_model.backbone.attention_net.parameters())
+                + list(exp14_model.backbone.layer_norm.parameters()),
+                "lr": 5e-6,
+            },
             {"params": exp14_model.backbone.classifier.parameters(), "lr": 1e-4},
         ]
 
@@ -294,27 +311,33 @@ def run_exp14(exp_code: str, eval_only: bool = False):
 
             val_top1, val_top3, val_top5, val_f1 = evaluate_model(exp14_model, val_loader, device)
 
-            print(f"Stage 2 Epoch {epoch:2d}/25 | Loss: {loss:.4f} | Val Top-1: {val_top1:.2f}% | Val Top-5: {val_top5:.2f}% | Val F1: {val_f1:.2f}%", flush=True)
+            print(
+                f"Stage 2 Epoch {epoch:2d}/25 | Loss: {loss:.4f} | Val Top-1: {val_top1:.2f}% | Val Top-5: {val_top5:.2f}% | Val F1: {val_f1:.2f}%",
+                flush=True,
+            )
 
             if val_top1 > best_val_top1:
                 best_val_top1 = val_top1
-                torch.save({
-                    "model_state_dict": exp14_model.state_dict(),
-                    "input_size": input_size,
-                    "hidden_size": 256,
-                    "num_layers": 2,
-                    "num_classes": len(class_names),
-                    "class_names": class_names,
-                    "architecture": "Exp11AdapterClassifier",
-                    "val_top1": val_top1,
-                    "val_top5": val_top5,
-                    "val_macro_f1": val_f1,
-                    "stage": 2,
-                    "epoch": epoch,
-                }, best_model_path)
+                torch.save(
+                    {
+                        "model_state_dict": exp14_model.state_dict(),
+                        "input_size": input_size,
+                        "hidden_size": 256,
+                        "num_layers": 2,
+                        "num_classes": len(class_names),
+                        "class_names": class_names,
+                        "architecture": "Exp11AdapterClassifier",
+                        "val_top1": val_top1,
+                        "val_top5": val_top5,
+                        "val_macro_f1": val_f1,
+                        "stage": 2,
+                        "epoch": epoch,
+                    },
+                    best_model_path,
+                )
 
         training_time = time.time() - start_time
-        print(f"\nTraining Complete in {training_time/60.0:.2f} minutes.", flush=True)
+        print(f"\nTraining Complete in {training_time / 60.0:.2f} minutes.", flush=True)
 
     # 7. FINAL TEST SET EVALUATION
     print(f"\n--- FINAL TEST EVALUATION ({exp_name.upper()}) ---", flush=True)
@@ -353,10 +376,19 @@ def run_exp14(exp_code: str, eval_only: bool = False):
 
     print(f"\n=== RESULTS FOR {exp_name.upper()} ===", flush=True)
     print(f"  Validation Top-1: {best_val_top1:.2f}%", flush=True)
-    print(f"  Test Top-1:       {test_top1:.2f}% (EXP13: {EXP13_BASELINE_TOP1:.2f}% | Delta: {delta_top1:+.2f}%)", flush=True)
+    print(
+        f"  Test Top-1:       {test_top1:.2f}% (EXP13: {EXP13_BASELINE_TOP1:.2f}% | Delta: {delta_top1:+.2f}%)",
+        flush=True,
+    )
     print(f"  Test Top-3:       {test_top3:.2f}%", flush=True)
-    print(f"  Test Top-5:       {test_top5:.2f}% (EXP13: {EXP13_BASELINE_TOP5:.2f}% | Delta: {delta_top5:+.2f}%)", flush=True)
-    print(f"  Test Macro F1:    {test_f1:.2f}% (EXP13: {EXP13_BASELINE_MACRO_F1:.2f}% | Delta: {delta_f1:+.2f}%)", flush=True)
+    print(
+        f"  Test Top-5:       {test_top5:.2f}% (EXP13: {EXP13_BASELINE_TOP5:.2f}% | Delta: {delta_top5:+.2f}%)",
+        flush=True,
+    )
+    print(
+        f"  Test Macro F1:    {test_f1:.2f}% (EXP13: {EXP13_BASELINE_MACRO_F1:.2f}% | Delta: {delta_f1:+.2f}%)",
+        flush=True,
+    )
     print(f"  DECISION:         {decision}\n", flush=True)
 
     return results
@@ -364,8 +396,12 @@ def run_exp14(exp_code: str, eval_only: bool = False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="EXP14 Implementation & Ablation Suite")
-    parser.add_argument("--exp", type=str, default="exp14a", choices=["exp14a", "exp14b", "exp14c", "all"], help="Experiment code")
-    parser.add_argument("--eval_only", action="store_true", help="Skip training and perform test evaluation on existing best_model.pth")
+    parser.add_argument(
+        "--exp", type=str, default="exp14a", choices=["exp14a", "exp14b", "exp14c", "all"], help="Experiment code"
+    )
+    parser.add_argument(
+        "--eval_only", action="store_true", help="Skip training and perform test evaluation on existing best_model.pth"
+    )
     args = parser.parse_args()
 
     if args.exp == "all":
@@ -374,4 +410,3 @@ if __name__ == "__main__":
         res_c = run_exp14("exp14c", eval_only=args.eval_only)
     else:
         run_exp14(args.exp, eval_only=args.eval_only)
-

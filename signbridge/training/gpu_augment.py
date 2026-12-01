@@ -4,7 +4,6 @@ All geometric perturbations operate directly on raw (B, 32, 42, 3) camera landma
 feature extraction so zero-frames and biomechanical structure remain strictly consistent.
 """
 
-from typing import Tuple
 import torch
 
 FINGER_CHAINS = (
@@ -77,9 +76,11 @@ def augment_landmark_batch(
             valid = apply_hold & (last_act > first_act + 3)
             if torch.any(valid):
                 u = torch.linspace(0.0, 1.0, T, device=device, dtype=dtype).view(1, T)
-                src_h = torch.round(
-                    first_act[:, None].float() + u * (last_act - first_act).clamp(min=1)[:, None].float()
-                ).long().clamp(0, T - 1)
+                src_h = (
+                    torch.round(first_act[:, None].float() + u * (last_act - first_act).clamp(min=1)[:, None].float())
+                    .long()
+                    .clamp(0, T - 1)
+                )
                 seq_held = torch.gather(seq, 1, src_h.view(B, T, 1, 1).expand(-1, -1, 42, 3))
                 seq = torch.where(valid.view(B, 1, 1, 1), seq_held, seq)
                 pt_active = seq.abs().sum(dim=-1, keepdim=True) > 1e-5
@@ -123,8 +124,12 @@ def augment_landmark_batch(
     if p_rotate > 0:
         do_r = torch.rand(B, device=device) < p_rotate
         if torch.any(do_r):
-            ang_z = torch.where(do_r, torch.empty(B, device=device).uniform_(-0.22, 0.22), torch.zeros(B, device=device))
-            ang_y = torch.where(do_r, torch.empty(B, device=device).uniform_(-0.20, 0.20), torch.zeros(B, device=device))
+            ang_z = torch.where(
+                do_r, torch.empty(B, device=device).uniform_(-0.22, 0.22), torch.zeros(B, device=device)
+            )
+            ang_y = torch.where(
+                do_r, torch.empty(B, device=device).uniform_(-0.20, 0.20), torch.zeros(B, device=device)
+            )
             scale_xy = torch.where(
                 do_r.unsqueeze(1),
                 torch.empty(B, 2, device=device).uniform_(0.93, 1.07),
@@ -208,7 +213,9 @@ def synthesize_ood_negative_batch(real_batch: torch.Tensor) -> torch.Tensor:
     drift_vec = (torch.rand(n3, 1, 1, 3, device=device) - 0.5) * 0.03
     t_lin = torch.linspace(-0.5, 0.5, T, device=device).view(1, T, 1, 1)
     act_d = base_pose.abs().sum(dim=-1, keepdim=True) > 1e-5
-    neg[q2:q3] = base_pose + torch.where(act_d, drift_vec * t_lin + torch.randn_like(base_pose) * 0.002, torch.zeros_like(base_pose))
+    neg[q2:q3] = base_pose + torch.where(
+        act_d, drift_vec * t_lin + torch.randn_like(base_pose) * 0.002, torch.zeros_like(base_pose)
+    )
 
     # Segment 4 [q3:B]: Pure coarticulation interpolation blend between two random end frames (non-sign move)
     n4 = B - q3

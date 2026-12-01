@@ -5,17 +5,19 @@ Builds the complete frontend combining all 10 Stitch screens into signbridge_p/w
 """
 
 import os
-import re
+
 from bs4 import BeautifulSoup
 
 ROOT_DIR = "/Users/pro/Desktop/projects/signbridge"
 CODE_DIR = os.path.join(ROOT_DIR, "stitch_designs/code")
 TEMPLATE_PATH = os.path.join(ROOT_DIR, "signbridge/web/templates/index.html")
 
+
 def read_stitch_file(filename):
     path = os.path.join(CODE_DIR, filename)
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         return f.read()
+
 
 def extract_main_soup(html_content):
     soup = BeautifulSoup(html_content, "html.parser")
@@ -25,6 +27,7 @@ def extract_main_soup(html_content):
         for hdr in main.find_all("header", attrs={"data-purpose": "top-navigation-bar"}):
             hdr.decompose()
     return main
+
 
 print("Loading stitch screens...")
 dash_soup = extract_main_soup(read_stitch_file("03_dashboard.html"))
@@ -41,7 +44,7 @@ welcome_soup = extract_main_soup(read_stitch_file("02_welcome.html"))
 # 1. Adapt Dashboard:
 dash_html = str(dash_soup)
 # Add IDs to hero buttons
-dash_html = dash_html.replace('Start Live Translate</span>', 'Start Live Translate</span>', 1)
+dash_html = dash_html.replace("Start Live Translate</span>", "Start Live Translate</span>", 1)
 dash_soup = BeautifulSoup(dash_html, "html.parser")
 for btn in dash_soup.find_all("button"):
     text = btn.get_text()
@@ -81,10 +84,19 @@ for div in live_soup.find_all("div"):
 
 if viewfinder:
     # Inject webcam video and canvas
-    video_tag = live_soup.new_tag("video", id="webcam-feed", playsinline="", muted="", autoplay="",
-                                  style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover; border-radius:1rem; display:none;")
-    canvas_tag = live_soup.new_tag("canvas", id="landmark-canvas",
-                                   style="position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:10; border-radius:1rem; display:none;")
+    video_tag = live_soup.new_tag(
+        "video",
+        id="webcam-feed",
+        playsinline="",
+        muted="",
+        autoplay="",
+        style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover; border-radius:1rem; display:none;",
+    )
+    canvas_tag = live_soup.new_tag(
+        "canvas",
+        id="landmark-canvas",
+        style="position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:10; border-radius:1rem; display:none;",
+    )
     viewfinder.insert(0, canvas_tag)
     viewfinder.insert(0, video_tag)
 
@@ -93,8 +105,12 @@ if viewfinder:
     if prompt_div:
         prompt_div["id"] = "camera-prompt-overlay"
         # Add start camera button inside prompt
-        start_btn = live_soup.new_tag("button", id="btn-start-camera", type="button",
-                                      class_="mt-3 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF5A2A] to-[#FF7744] hover:brightness-105 active:scale-95 text-white font-semibold text-xs shadow-lg shadow-[#FF5A2A]/30 transition cursor-pointer")
+        start_btn = live_soup.new_tag(
+            "button",
+            id="btn-start-camera",
+            type="button",
+            class_="mt-3 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF5A2A] to-[#FF7744] hover:brightness-105 active:scale-95 text-white font-semibold text-xs shadow-lg shadow-[#FF5A2A]/30 transition cursor-pointer",
+        )
         start_btn.string = "Start Camera"
         prompt_div.append(start_btn)
 
@@ -163,9 +179,13 @@ dropzone = video_soup.find("div", class_=lambda c: c and "custom-dashed-border" 
 if dropzone:
     dropzone["id"] = "video-dropzone"
     # Create file input
-    file_input = video_soup.new_tag("input", id="video-file-input", type="file",
-                                    accept="video/mp4,video/webm,video/quicktime,video/avi",
-                                    style="display:none;")
+    file_input = video_soup.new_tag(
+        "input",
+        id="video-file-input",
+        type="file",
+        accept="video/mp4,video/webm,video/quicktime,video/avi",
+        style="display:none;",
+    )
     dropzone.append(file_input)
 
 # Find Browse button
@@ -186,10 +206,19 @@ teach_soup = BeautifulSoup(teach_html, "html.parser")
 # Find camera viewport in teach
 teach_vp = teach_soup.find("div", {"data-purpose": "camera-viewport-card"})
 if teach_vp:
-    t_video = teach_soup.new_tag("video", id="teach-webcam-feed", playsinline="", muted="", autoplay="",
-                                 style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover; border-radius:1rem; display:none;")
-    t_canvas = teach_soup.new_tag("canvas", id="teach-landmark-canvas",
-                                  style="position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:10; border-radius:1rem; display:none;")
+    t_video = teach_soup.new_tag(
+        "video",
+        id="teach-webcam-feed",
+        playsinline="",
+        muted="",
+        autoplay="",
+        style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover; border-radius:1rem; display:none;",
+    )
+    t_canvas = teach_soup.new_tag(
+        "canvas",
+        id="teach-landmark-canvas",
+        style="position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:10; border-radius:1rem; display:none;",
+    )
     teach_vp.insert(0, t_canvas)
     teach_vp.insert(0, t_video)
 
@@ -278,7 +307,7 @@ INDEX_TEMPLATE = f"""<!DOCTYPE html>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@300;400;500;600;700;800&family=Permanent+Marker&display=swap" rel="stylesheet">
-  
+
   <!-- Material Symbols Outlined -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200">
 

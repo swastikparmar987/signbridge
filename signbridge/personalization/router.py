@@ -1,4 +1,5 @@
-from typing import Dict, Any, List, Optional
+from typing import Any
+
 import numpy as np
 
 
@@ -6,7 +7,7 @@ class PersonalizationRouter:
     def __init__(self, manager):
         self.manager = manager
 
-    def get_thresholds(self, user_id: Optional[str] = None) -> Dict[str, float]:
+    def get_thresholds(self, user_id: str | None = None) -> dict[str, float]:
         uid = user_id or self.manager.config.user_id
         state = self.manager.get_model_state(uid)
         config = self.manager.config
@@ -32,12 +33,12 @@ class PersonalizationRouter:
 
     def route_prediction(
         self,
-        global_predictions: List[Dict[str, Any]],
-        query_embedding: Optional[np.ndarray],
-        personalized_prototypes: Dict[str, np.ndarray],
-        user_id: Optional[str] = None,
-        sample_banks: Optional[Dict[str, np.ndarray]] = None,
-    ) -> Dict[str, Any]:
+        global_predictions: list[dict[str, Any]],
+        query_embedding: np.ndarray | None,
+        personalized_prototypes: dict[str, np.ndarray],
+        user_id: str | None = None,
+        sample_banks: dict[str, np.ndarray] | None = None,
+    ) -> dict[str, Any]:
         if not personalized_prototypes or query_embedding is None:
             return self._no_personalization(global_predictions)
 
@@ -50,15 +51,14 @@ class PersonalizationRouter:
         q = q / q_norm
 
         matching_protos = {
-            g: emb for g, emb in personalized_prototypes.items()
-            if getattr(emb, "shape", None) == q.shape
+            g: emb for g, emb in personalized_prototypes.items() if getattr(emb, "shape", None) == q.shape
         }
         if not matching_protos:
             return self._no_personalization(global_predictions)
 
         thresholds = self.get_thresholds(user_id)
         proto_glosses = list(matching_protos.keys())
-        scored: List[tuple[str, float]] = []
+        scored: list[tuple[str, float]] = []
         for g in proto_glosses:
             p_emb = matching_protos[g]
             p_norm = float(np.linalg.norm(p_emb))
@@ -160,7 +160,7 @@ class PersonalizationRouter:
             "reason": f"Custom similarity {best_sim:.3f} below threshold {override_threshold:.2f}. Deferring.",
         }
 
-    def _no_personalization(self, global_predictions: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def _no_personalization(self, global_predictions: list[dict[str, Any]]) -> dict[str, Any]:
         if global_predictions:
             return {
                 "personalized": False,
@@ -173,7 +173,9 @@ class PersonalizationRouter:
                 "global_confidence": global_predictions[0]["confidence"],
                 "global_margin": (
                     float(global_predictions[0]["confidence"]) - float(global_predictions[1]["confidence"])
-                ) if len(global_predictions) >= 2 else 0.0,
+                )
+                if len(global_predictions) >= 2
+                else 0.0,
                 "personalized_similarity": None,
                 "personalized_margin": None,
                 "top_personalized": [],

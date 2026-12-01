@@ -5,7 +5,6 @@ import math
 import sys
 import time
 from pathlib import Path
-from typing import Dict, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -72,7 +71,7 @@ def compute_macro_f1(preds: np.ndarray, targets: np.ndarray, num_classes: int) -
     return float(f1[active].mean() * 100.0) if active.any() else 0.0
 
 
-def compute_roc_auroc_and_fpr95(pos_scores: np.ndarray, neg_scores: np.ndarray) -> Tuple[float, float]:
+def compute_roc_auroc_and_fpr95(pos_scores: np.ndarray, neg_scores: np.ndarray) -> tuple[float, float]:
     labels = np.concatenate([np.ones(len(pos_scores)), np.zeros(len(neg_scores))])
     scores = np.concatenate([pos_scores, neg_scores])
     order = np.argsort(-scores, kind="mergesort")
@@ -107,7 +106,7 @@ def evaluate_features(
     device: torch.device,
     batch_size: int = 256,
     return_probs: bool = False,
-) -> Dict:
+) -> dict:
     model.eval()
     all_logits = []
     all_ood = []
@@ -137,7 +136,9 @@ def evaluate_features(
 
 
 @torch.no_grad()
-def eval_ood_scores(model: torch.nn.Module, neg_feat_cpu: torch.Tensor, device: torch.device, batch_size: int = 256) -> np.ndarray:
+def eval_ood_scores(
+    model: torch.nn.Module, neg_feat_cpu: torch.Tensor, device: torch.device, batch_size: int = 256
+) -> np.ndarray:
     model.eval()
     scores = []
     for start in range(0, len(neg_feat_cpu), batch_size):
@@ -191,7 +192,7 @@ def save_checkpoint(
     class_names: list,
     args: argparse.Namespace,
     epoch: int,
-    metrics: Dict,
+    metrics: dict,
     ood_threshold: float,
 ) -> None:
     arch_name = "SignConformerClassifier" if args.arch == "conformer" else "SignPyramidBiGRUClassifier"
@@ -256,7 +257,9 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--cache-dir", default="landmark_cache_packed")
     parser.add_argument("--save-dir", default="trained_models/full_2731/exp16_kinematic_conformer")
-    parser.add_argument("--teacher-ckpt", default=None, help="Optional compatible 476D teacher checkpoint for online KL distillation")
+    parser.add_argument(
+        "--teacher-ckpt", default=None, help="Optional compatible 476D teacher checkpoint for online KL distillation"
+    )
     parser.add_argument("--distill-weight", type=float, default=0.35)
     parser.add_argument("--distill-temp", type=float, default=2.0)
     parser.add_argument("--eval-test", action="store_true")
@@ -296,16 +299,23 @@ def main() -> None:
         val_ood_neg_raw = synthesize_ood_negative_batch(val_ood_raw)
         val_ood_feat_cpu = build_kinematic_v2_torch(val_ood_neg_raw).cpu()
     del val_ood_raw, val_ood_neg_raw
-    print(f"Loaded & stabilized in {time.perf_counter() - t0:.1f}s | train={len(train_x_cpu)} val={len(val_feat_cpu)}", flush=True)
+    print(
+        f"Loaded & stabilized in {time.perf_counter() - t0:.1f}s | train={len(train_x_cpu)} val={len(val_feat_cpu)}",
+        flush=True,
+    )
 
     teacher_model = None
     if args.teacher_ckpt:
         from signbridge.inference.model import load_signbridge_model
+
         teacher_model, _, t_cfg = load_signbridge_model(args.teacher_ckpt, device)
         teacher_model.eval()
         for p in teacher_model.parameters():
             p.requires_grad_(False)
-        print(f"Loaded teacher {args.teacher_ckpt} ({t_cfg.get('architecture')}, val_top1={t_cfg.get('val_top1')})", flush=True)
+        print(
+            f"Loaded teacher {args.teacher_ckpt} ({t_cfg.get('architecture')}, val_top1={t_cfg.get('val_top1')})",
+            flush=True,
+        )
 
     model = build_model(args, num_classes).to(device)
     ema_model = copy.deepcopy(model).eval()
@@ -319,7 +329,7 @@ def main() -> None:
     start_epoch = 1
     best_val_top1 = -1.0
     best_is_ema = True
-    best_metrics: Dict = {}
+    best_metrics: dict = {}
 
     if args.resume and Path(args.resume).exists():
         ckpt = torch.load(args.resume, map_location=device, weights_only=False)
@@ -385,9 +395,7 @@ def main() -> None:
 
             ce_loss = F.cross_entropy(pos_logits, y_b, label_smoothing=args.label_smoothing)
             ood_logits_cat = torch.cat([pos_ood, neg_ood], dim=0)
-            ood_targets = torch.cat(
-                [torch.ones_like(pos_ood), torch.zeros_like(neg_ood)], dim=0
-            )
+            ood_targets = torch.cat([torch.ones_like(pos_ood), torch.zeros_like(neg_ood)], dim=0)
             # Rebalance positive:negative (bsz : n_neg) weighting so OOD head attends equally to negatives
             ood_pos_w = torch.full_like(pos_ood, 1.0)
             ood_neg_w = torch.full_like(neg_ood, float(bsz) / max(1, n_neg) * 0.5)
@@ -405,7 +413,7 @@ def main() -> None:
                     F.log_softmax(s_logits_clean / args.distill_temp, dim=1),
                     t_probs,
                     reduction="batchmean",
-                ) * (args.distill_temp ** 2)
+                ) * (args.distill_temp**2)
                 loss = loss + args.distill_weight * kd_loss
                 running_kd += float(kd_loss.item())
 
@@ -493,6 +501,7 @@ def main() -> None:
     if args.eval_test and (save_dir / "best_model.pth").exists():
         print("Evaluating best_model.pth on untouched test.csv (32,941 samples)...", flush=True)
         from signbridge.inference.model import load_signbridge_model
+
         best_model, _, _ = load_signbridge_model(save_dir / "best_model.pth", device)
         test_x_raw = stabilize_split(np.load(cache_dir / "test_x.npy"))
         test_y_np = np.load(cache_dir / "test_y.npy").astype(np.int64)

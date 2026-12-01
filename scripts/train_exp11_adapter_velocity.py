@@ -9,7 +9,6 @@ import sys
 import time
 from pathlib import Path
 
-import numpy as np
 import torch
 import torch.nn as nn
 
@@ -19,8 +18,8 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from signbridge.inference.model import BiGRUArcFaceClassifier, Exp11AdapterClassifier
 from signbridge.training.config import (
-    AugmentationConfig,
     FULL_OUTPUT_DIR,
+    AugmentationConfig,
     get_device,
     load_full_glosses,
     set_seed,
@@ -145,9 +144,7 @@ def main():
         temporal_speed_range=(0.95, 1.05),
         temporal_jitter_frames=1,
     )
-    train_loader, val_loader, _, _ = create_velocity_dataloaders(
-        batch_size=128, augmentation_config=aug, seed=42
-    )
+    train_loader, val_loader, _, _ = create_velocity_dataloaders(batch_size=128, augmentation_config=aug, seed=42)
 
     # 3. Load EXP9 pretrained checkpoint into EXP11 model
     exp9_cp = torch.load(EXP9_CHECKPOINT, map_location=device)
@@ -184,14 +181,16 @@ def main():
     for epoch in range(1, 7):
         train_res = run_epoch(model, train_loader, criterion, stage1_optimizer, device)
         val_res = validate(model, val_loader, criterion, device)
-        history.append({
-            "stage": 1,
-            "epoch": epoch,
-            **train_res,
-            **val_res,
-            "lr_adapter": stage1_optimizer.param_groups[0]["lr"],
-            "lr_gru": 0.0,
-        })
+        history.append(
+            {
+                "stage": 1,
+                "epoch": epoch,
+                **train_res,
+                **val_res,
+                "lr_adapter": stage1_optimizer.param_groups[0]["lr"],
+                "lr_gru": 0.0,
+            }
+        )
         print(
             f"[Stage 1] Ep {epoch:02d}/06 | train acc {train_res['train_accuracy']:.2f}% | "
             f"val top1 {val_res['top1']:.2f}% top5 {val_res['top5']:.2f}%",
@@ -232,10 +231,13 @@ def main():
     for param in model.backbone.classifier.parameters():
         param.requires_grad = False
 
-    stage2_optimizer = torch.optim.Adam([
-        {"params": model.adapter.parameters(), "lr": 2e-4},
-        {"params": [p for p in model.backbone.parameters() if p.requires_grad], "lr": 5e-6},
-    ], weight_decay=1e-4)
+    stage2_optimizer = torch.optim.Adam(
+        [
+            {"params": model.adapter.parameters(), "lr": 2e-4},
+            {"params": [p for p in model.backbone.parameters() if p.requires_grad], "lr": 5e-6},
+        ],
+        weight_decay=1e-4,
+    )
 
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(stage2_optimizer, T_max=10, eta_min=1e-6)
 
@@ -244,14 +246,16 @@ def main():
         val_res = validate(model, val_loader, criterion, device)
         scheduler.step()
 
-        history.append({
-            "stage": 2,
-            "epoch": epoch,
-            **train_res,
-            **val_res,
-            "lr_adapter": stage2_optimizer.param_groups[0]["lr"],
-            "lr_gru": stage2_optimizer.param_groups[1]["lr"],
-        })
+        history.append(
+            {
+                "stage": 2,
+                "epoch": epoch,
+                **train_res,
+                **val_res,
+                "lr_adapter": stage2_optimizer.param_groups[0]["lr"],
+                "lr_gru": stage2_optimizer.param_groups[1]["lr"],
+            }
+        )
         print(
             f"[Stage 2] Ep {epoch:02d}/16 | train acc {train_res['train_accuracy']:.2f}% | "
             f"val top1 {val_res['top1']:.2f}% top5 {val_res['top5']:.2f}%",
@@ -316,9 +320,15 @@ def main():
         json.dump(summary, f, indent=2)
 
     print("\n=== EXP11 FINAL RESULTS ===")
-    print(f"Test Top-1 Accuracy:  {evaluation['top1_accuracy']:.2f}% (EXP9: {exp9_top1:.2f}%, Diff: {diff_top1:+.2f} pp)")
-    print(f"Test Top-5 Accuracy:  {evaluation['top5_accuracy']:.2f}% (EXP9: {exp9_top5:.2f}%, Diff: {diff_top5:+.2f} pp)")
-    print(f"Test Macro F1 Score:  {evaluation['macro_f1']:.2f}% (EXP9: {exp9_macro_f1:.2f}%, Diff: {diff_macro_f1:+.2f} pp)")
+    print(
+        f"Test Top-1 Accuracy:  {evaluation['top1_accuracy']:.2f}% (EXP9: {exp9_top1:.2f}%, Diff: {diff_top1:+.2f} pp)"
+    )
+    print(
+        f"Test Top-5 Accuracy:  {evaluation['top5_accuracy']:.2f}% (EXP9: {exp9_top5:.2f}%, Diff: {diff_top5:+.2f} pp)"
+    )
+    print(
+        f"Test Macro F1 Score:  {evaluation['macro_f1']:.2f}% (EXP9: {exp9_macro_f1:.2f}%, Diff: {diff_macro_f1:+.2f} pp)"
+    )
     print(f"Decision: {summary['decision']}")
 
 

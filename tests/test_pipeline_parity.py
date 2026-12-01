@@ -1,5 +1,6 @@
 import unittest
 from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -7,7 +8,7 @@ pd = pytest.importorskip("pandas")
 torch = pytest.importorskip("torch", reason="PyTorch parity tests need the training stack")
 
 from signbridge.inference.predictor import SignBridgePredictor
-from signbridge.preprocessing.normalize import normalize_sequence, normalize_hand
+from signbridge.preprocessing.normalize import normalize_hand, normalize_sequence
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CHECKPOINT_PATH = PROJECT_ROOT / "trained_models" / "best_gru_normalized.pth"
@@ -36,7 +37,7 @@ class TestPipelineParity(unittest.TestCase):
             self.assertEqual(raw_cache.shape, (32, 42, 3))
 
             normed_manual = normalize_sequence(raw_cache)
-            flat_manual = normed_manual.reshape(32, 126)
+            normed_manual.reshape(32, 126)
 
             # 2. Predictor pipeline direct inference
             result_cache = self.predictor.predict_cache(cache_file, top_k=5)

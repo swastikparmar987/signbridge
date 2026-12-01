@@ -1,35 +1,37 @@
-import os
-import time
 import hashlib
 import logging
+import time
 from pathlib import Path
-from typing import Dict, Any, Optional, List
+from typing import Any
 
 try:
     import soundfile as sf
     from kokoro_onnx import Kokoro
+
     KOKORO_MODULE_AVAILABLE = True
 except ImportError:
     KOKORO_MODULE_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
 
+
 class KokoroTTSService:
     """
     Primary local Text-To-Speech service for SignBridge using Kokoro ONNX.
     """
-    def __init__(self, model_dir: Optional[Path] = None, output_dir: Optional[Path] = None, default_voice: str = "af_sarah"):
+
+    def __init__(self, model_dir: Path | None = None, output_dir: Path | None = None, default_voice: str = "af_sarah"):
         project_root = Path(__file__).resolve().parent.parent.parent
         self.model_dir = model_dir or (project_root / "trained_models" / "tts")
         self.output_dir = output_dir or (project_root / "signbridge" / "web" / "static" / "audio")
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.default_voice = default_voice
-        self.kokoro: Optional[Any] = None
-        self._audio_cache: Dict[str, Dict[str, Any]] = {}
-        self._speech_queue: List[str] = []
-        self._current_speaking: Optional[str] = None
+        self.kokoro: Any | None = None
+        self._audio_cache: dict[str, dict[str, Any]] = {}
+        self._speech_queue: list[str] = []
+        self._current_speaking: str | None = None
         self._is_initialized = False
-        self._init_error: Optional[str] = None
+        self._init_error: str | None = None
         self._load_model()
 
     def _load_model(self):
@@ -58,7 +60,7 @@ class KokoroTTSService:
     def is_available(self) -> bool:
         return self._is_initialized and self.kokoro is not None
 
-    def get_status(self) -> Dict[str, Any]:
+    def get_status(self) -> dict[str, Any]:
         return {
             "available": self.is_available(),
             "engine": "Kokoro ONNX",
@@ -66,7 +68,7 @@ class KokoroTTSService:
             "status": "Speaking" if self._current_speaking else ("Ready" if self.is_available() else "Unavailable"),
             "queue_length": len(self._speech_queue),
             "cached_items": len(self._audio_cache),
-            "error": self._init_error
+            "error": self._init_error,
         }
 
     def clear_queue(self):
@@ -78,7 +80,7 @@ class KokoroTTSService:
         self.clear_queue()
         self._current_speaking = None
 
-    def speak(self, text: str, voice: Optional[str] = None) -> Dict[str, Any]:
+    def speak(self, text: str, voice: str | None = None) -> dict[str, Any]:
         """
         Generate audio for the given text.
         Includes session-level audio caching and duplicate speech protection.
@@ -91,13 +93,31 @@ class KokoroTTSService:
                 "audio_url": None,
                 "latency_ms": 0.0,
                 "duration_s": 0.0,
-                "cached": False
+                "cached": False,
             }
+
+        target_voice = voice or self.default_voice
+        text_hash = hashlib.sha256(f"{clean_text}_{target_voice}".encode()).hexdigest()
+
+        # Session Audio Caching
+        if text_hash in self._audio_cache:
+            cached_data = self._audio_cache[text_hash]
+            wav_path = Path(cached_data["file_path"])
+            if wav_path.exists():
+                return {
+                    "success": True,
+                    "audio_url": cached_data["audio_url"],
+                    "latency_ms": 1.0,
+                    "duration_s": cached_data["duration_s"],
+                    "cached": True,
+                    "error": None,
+                }
 
         if not self.is_available():
             try:
                 import urllib.parse
                 import urllib.request
+
                 url = f"https://translate.google.com/translate_tts?ie=UTF-8&tl=en&client=tw-ob&q={urllib.parse.quote(clean_text)}"
                 req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
                 with urllib.request.urlopen(req, timeout=4.0) as resp:
@@ -116,7 +136,7 @@ class KokoroTTSService:
                     "cached": False,
                     "success": True,
                     "engine": "Cloud Speech Engine (Fallback)",
-                    "error": None
+                    "error": None,
                 }
                 self._audio_cache[text_hash] = res_data
                 return res_data
@@ -127,35 +147,13 @@ class KokoroTTSService:
                     "audio_url": None,
                     "latency_ms": 0.0,
                     "duration_s": 0.0,
-                    "cached": False
-                }
-
-        target_voice = voice or self.default_voice
-        text_hash = hashlib.md5(f"{clean_text}_{target_voice}".encode("utf-8")).hexdigest()
-
-        # Session Audio Caching
-        if text_hash in self._audio_cache:
-            cached_data = self._audio_cache[text_hash]
-            wav_path = Path(cached_data["file_path"])
-            if wav_path.exists():
-                return {
-                    "success": True,
-                    "audio_url": cached_data["audio_url"],
-                    "latency_ms": 1.0,
-                    "duration_s": cached_data["duration_s"],
-                    "cached": True,
-                    "error": None
+                    "cached": False,
                 }
 
         start_time = time.time()
         try:
             self._current_speaking = clean_text
-            samples, sample_rate = self.kokoro.create(
-                clean_text,
-                voice=target_voice,
-                speed=1.0,
-                lang="en-us"
-            )
+            samples, sample_rate = self.kokoro.create(clean_text, voice=target_voice, speed=1.0, lang="en-us")
 
             filename = f"speech_{text_hash[:12]}.wav"
             file_path = self.output_dir / filename
@@ -169,7 +167,7 @@ class KokoroTTSService:
                 "file_path": str(file_path),
                 "audio_url": audio_url,
                 "duration_s": duration_s,
-                "latency_ms": latency_ms
+                "latency_ms": latency_ms,
             }
             self._audio_cache[text_hash] = res_data
             self._current_speaking = None
@@ -180,7 +178,7 @@ class KokoroTTSService:
                 "latency_ms": latency_ms,
                 "duration_s": duration_s,
                 "cached": False,
-                "error": None
+                "error": None,
             }
 
         except Exception as e:
@@ -193,5 +191,5 @@ class KokoroTTSService:
                 "audio_url": None,
                 "latency_ms": latency_ms,
                 "duration_s": 0.0,
-                "cached": False
+                "cached": False,
             }
