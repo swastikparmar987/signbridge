@@ -1,7 +1,7 @@
 /* SignBridge landing sound design. Fully synthesized with Web Audio, no files.
    Every sound has a visual twin on screen, so the story is complete in silence. */
 (function () {
-  const store = { get(k) { try { return localStorage.getItem(k) } catch (e) { return null } }, set(k, v) { try { localStorage.setItem(k, v) } catch (e) {} } };
+  const store = { get(k) { try { return localStorage.getItem(k) } catch { return null } }, set(k, v) { try { localStorage.setItem(k, v) } catch {} } };
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const SCALE = [220, 246.94, 277.18, 329.63, 369.99, 440, 493.88, 554.37, 659.25, 739.99];
 
@@ -98,7 +98,7 @@
     return { out, timers };
   }
 
-  const vibrate = p => { if (!reduce && navigator.vibrate) try { navigator.vibrate(p) } catch (e) {} };
+  const vibrate = p => { if (!reduce && navigator.vibrate) try { navigator.vibrate(p) } catch {} };
 
   const Sound = {
     get on() { return enabled },
@@ -109,7 +109,7 @@
       master.gain.setTargetAtTime(on ? 0.9 : 0, ctx.currentTime, 0.15);
       if (on) { startPad(); startRiser() }
       store.set('sb-sound', on ? 'on' : 'off');
-      document.querySelectorAll('[data-sound-toggle]').forEach(b => { b.setAttribute('aria-pressed', String(on)); b.querySelector('.lbl') && (b.querySelector('.lbl').textContent = on ? 'Sound on' : 'Sound off') });
+      document.querySelectorAll('[data-sound-toggle]').forEach(b => { b.setAttribute('aria-pressed', String(on)); const lbl = b.querySelector('.lbl'); if (lbl) lbl.textContent = on ? 'Sound on' : 'Sound off' });
     },
     saved() { return store.get('sb-sound') },
     /* lub dub: a body heartbeat for the closed hand */

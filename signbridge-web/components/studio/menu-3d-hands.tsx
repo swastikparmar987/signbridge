@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import Image from "next/image"
 import { useReducedMotion } from "framer-motion"
 import type { RecognitionMode } from "@/lib/signbridge-store"
 
@@ -164,11 +165,12 @@ export function InteractiveMenuHand({
       >
         {mode === "Word" && (
           <div ref={primaryRef} className="relative flex items-center justify-center will-change-transform">
-            <img
+            <Image
+              width={480}
+              height={480}
               src="/hands/words-hand.png"
               alt="Single sculpted 3D open palm for isolated word signs"
               draggable={false}
-              decoding="async"
               className="h-[126px] sm:h-[138px] w-auto object-contain select-none transition-[filter] duration-300"
               style={{ filter: glowIntensity }}
             />
@@ -228,11 +230,12 @@ export function InteractiveMenuHand({
               className="absolute flex items-center justify-center will-change-transform"
               style={{ transform: "translate3d(-19px, -7px, 16px) rotateZ(-10deg)" }}
             >
-              <img
+              <Image
+                width={480}
+                height={480}
                 src="/hands/cont-left.png"
                 alt="Left continuous signing 3D sculpted hand"
                 draggable={false}
-                decoding="async"
                 className="h-[88px] sm:h-[96px] w-auto object-contain select-none transition-[filter] duration-300"
                 style={{ filter: glowIntensity }}
               />
@@ -243,11 +246,12 @@ export function InteractiveMenuHand({
               className="absolute flex items-center justify-center will-change-transform"
               style={{ transform: "translate3d(20px, 10px, 24px) rotateZ(9deg)" }}
             >
-              <img
+              <Image
+                width={480}
+                height={480}
                 src="/hands/cont-right.png"
                 alt="Right continuous signing 3D sculpted hand"
                 draggable={false}
-                decoding="async"
                 className="h-[88px] sm:h-[96px] w-auto object-contain select-none transition-[filter] duration-300"
                 style={{ filter: glowIntensity }}
               />
@@ -258,11 +262,12 @@ export function InteractiveMenuHand({
         {mode === "Fingerspelling" && (
           <div className="relative flex h-full w-full items-center justify-center">
             <div ref={primaryRef} className="relative flex items-center justify-center will-change-transform">
-              <img
+              <Image
+                width={480}
+                height={480}
                 src="/hands/fingerspelling-hand.png"
                 alt="Sculpted 3D ASL fingerspelling D-shape hand"
                 draggable={false}
-                decoding="async"
                 className="h-[126px] sm:h-[138px] w-auto object-contain select-none transition-[filter] duration-300"
                 style={{ filter: glowIntensity }}
               />

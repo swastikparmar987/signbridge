@@ -1,0 +1,37 @@
+# Tool configuration for tests and coverage (the app itself is run with uvicorn, not installed as a package).
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = [
+    # Third-party deprecations outside this codebase
+    "ignore::DeprecationWarning:starlette.*",
+    "ignore::DeprecationWarning:fastapi.*",
+    "ignore:.*httpx.*:DeprecationWarning",
+    "ignore:.*CallSpec2.*",
+]
+
+[tool.coverage.run]
+source = ["signbridge"]
+branch = true
+# Coverage tracks the code that serves the live app. Offline research tooling is excluded:
+# model training, PyTorch-only model definitions (production runs ONNX), and one-off CLIs.
+omit = [
+    "signbridge/training/*",
+    "signbridge/models/*",
+    "signbridge/inference/model.py",
+    "signbridge/inference/predictor.py",
+    "signbridge/inference/predict_cache.py",
+    "signbridge/inference/predict_video.py",
+    "signbridge/inference/verify_pipeline.py",
+    "signbridge/preprocessing/skeleton_augment.py",
+    "signbridge/web/build_*.py",
+]
+
+[tool.coverage.report]
+show_missing = false
+skip_covered = false
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+]

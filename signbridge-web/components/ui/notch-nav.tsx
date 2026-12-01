@@ -50,16 +50,17 @@ export function NotchNav({
       {/* Main Notch Pill */}
       <div className="flex items-center gap-3 px-4 py-1.5 bg-[#111318]/95 text-white backdrop-blur-2xl border-b border-x border-white/10 shadow-[0_12px_32px_rgba(0,0,0,0.5)] rounded-b-2xl">
         {/* Left: Logo Notch */}
-        <div
+        <button
+          type="button"
           className="flex items-center gap-2 cursor-pointer pr-3 border-r border-white/10 hover:opacity-90 transition"
           onClick={() => onTabChange("home")}
-          title="SignBridge Home"
+          aria-label="SignBridge home"
         >
           <SignBridgeLogoMark size="xs" priority />
           <span className="font-bold text-xs tracking-tight text-white">
             SignBridge
           </span>
-        </div>
+        </button>
 
         {/* Center: Dropdown Notch */}
         <div className="relative">

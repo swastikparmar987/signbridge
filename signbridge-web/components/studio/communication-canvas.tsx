@@ -242,7 +242,7 @@ export function CommunicationCanvas({
   }, [displaySentence, recognizedText, autoSpeak, mode, speakOutput])
 
   return (
-    <div className="relative h-screen w-full overflow-hidden bg-[#15121E] text-[#FAF6F0] select-none">
+    <main id="main-content" aria-label="Live signing studio" className="relative h-screen w-full overflow-hidden bg-[#15121E] text-[#FAF6F0] select-none">
       {/* Main 85%+ Open Webcam Studio Viewport */}
       <div className="absolute inset-2.5 sm:inset-4 rounded-[26px] overflow-hidden bg-[#1C1829] ring-1 ring-white/10 shadow-[0_32px_90px_-16px_rgba(0,0,0,0.85)]">
         <video
@@ -250,6 +250,7 @@ export function CommunicationCanvas({
           autoPlay
           playsInline
           muted
+          aria-label="Your camera view"
           className={[
             "h-full w-full object-cover transition-opacity duration-300",
             mirrored ? "-scale-x-100" : "",
@@ -946,6 +947,6 @@ export function CommunicationCanvas({
       >
         <InteractiveHandGuide mode={mode} activeLabel={activePrediction?.label ?? null} />
       </div>
-    </div>
+    </main>
   )
 }

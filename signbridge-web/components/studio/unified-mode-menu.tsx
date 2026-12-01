@@ -321,7 +321,7 @@ export function UnifiedModeMenu({
       </header>
 
       {/* Main Centered Studio Menu */}
-      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 sm:px-8 pb-10 pt-2">
+      <main id="main-content" className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 sm:px-8 pb-10 pt-2">
         <div className="text-center max-w-xl mb-8 sm:mb-10">
           <h1 className="font-display text-3xl sm:text-4xl md:text-[2.75rem] font-bold tracking-tight text-white">
             How would you like to sign?

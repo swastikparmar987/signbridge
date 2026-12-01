@@ -312,7 +312,7 @@ def asl_rules_to_english(
         if tok in _PROPER_NAMES:
             low = low.capitalize()
         elif i == len(core) - 1 and tok in _NOUNS_NEEDING_ARTICLE and i > 0 and core[i - 1] not in ("MY", "YOUR", "THIS", "THAT", "ONE", "TWO", "THREE", "FOUR", "FIVE", "MANY"):
-            words.append("the" if has_finish else "a")
+            words.append("the" if has_finish else ("an" if low[:1] in "aeiou" else "a"))
         if i > 0 and core[i - 1] in _INFINITIVE_TAKING_VERBS and tok not in _NOUNS_NEEDING_ARTICLE and tok not in _PRONOUN_MAP:
             words.append("to")
         words.append(low)

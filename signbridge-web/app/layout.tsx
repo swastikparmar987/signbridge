@@ -39,6 +39,12 @@ export default function RootLayout({
       className={`${plusJakartaSans.variable} ${onest.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-[#15121E] text-[#FAF6F0] selection:bg-amber-400 selection:text-[#15121E]">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-full focus:bg-amber-400 focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:text-[#15121E]"
+        >
+          Skip to main content
+        </a>
         <TooltipProvider>
           {children}
           <Toaster richColors position="bottom-right" />

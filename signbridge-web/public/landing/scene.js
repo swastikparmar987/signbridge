@@ -255,9 +255,8 @@ const wordMat = new THREE.ShaderMaterial({
     }`,
 });
 const word = new THREE.Points(wGeo, wordMat); word.frustumCulled = false; word.renderOrder = 16; word.visible = false; scene.add(word);
-let wordAspect = 5;
 (async () => {
-  try { await document.fonts.load('500 300px Onest') } catch (e) {}
+  try { await document.fonts.load('500 300px Onest') } catch {}
   const W = 2400, Hc = 520, c = document.createElement('canvas'); c.width = W; c.height = Hc;
   const g = c.getContext('2d'); g.font = '500 340px Onest, "Plus Jakarta Sans", system-ui, sans-serif'; g.textBaseline = 'middle';
   const w1 = g.measureText('Sign').width, w2 = g.measureText('Bridge').width, tw = w1 + w2, x0 = (W - tw) / 2;
@@ -267,8 +266,7 @@ let wordAspect = 5;
   for (let i = pts.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [pts[i], pts[j]] = [pts[j], pts[i]] }
   const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  const hw = (maxX - minX) / 2, hh = (maxY - minY) / 2, cx = (maxX + minX) / 2, cy = (maxY + minY) / 2;
-  wordAspect = hw / hh;
+  const hw = (maxX - minX) / 2, cx = (maxX + minX) / 2, cy = (maxY + minY) / 2;
   for (let i = 0; i < WN; i++) {
     const q = pts[i % pts.length];
     wTarget[i * 3] = (q[0] - cx) / hw; wTarget[i * 3 + 1] = -(q[1] - cy) / hw; wTarget[i * 3 + 2] = 0; // y normalised by width keeps proportions
@@ -409,7 +407,7 @@ function frame(now) {
   if (G.act > 0.5 && !SB.reduce) {
     const n = ACT_SEQ.length, step = Math.floor(t / SIGN_DUR); perfPh = (t % SIGN_DUR) / SIGN_DUR;
     SL.from = ACT_SEQ[(step + n - 1) % n]; SL.to = ACT_SEQ[step % n]; SL.t = Math.min(1, perfPh / 0.32);
-    if (step !== perf.step) { perf.step = step; perf.castL = t; Sound.cast && Sound.cast() }
+    if (step !== perf.step) { perf.step = step; perf.castL = t; Sound.cast?.() }
     const echo = S.brk < 0.5 && S.R.vis > 0.5;
     if (echo) {
       const tr = t - SIGN_DUR * 0.45, sr = Math.floor(tr / SIGN_DUR), pr = (tr % SIGN_DUR + SIGN_DUR) % SIGN_DUR / SIGN_DUR;

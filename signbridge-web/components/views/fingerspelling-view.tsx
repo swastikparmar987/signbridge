@@ -481,7 +481,8 @@ export function FingerspellingView({ onOpenMobileMenu, onSwitchToIsolated }: Fin
   return (
     <div className="w-full flex flex-col gap-6 select-none">
       {/* Hidden audio element for TTS */}
-      <audio ref={audioPlayerRef} className="hidden" />
+      {/* eslint-disable-next-line jsx-a11y/media-has-caption -- speech output only; the same sentence is shown on screen as text */}
+      <audio ref={audioPlayerRef} className="hidden" aria-hidden="true" />
 
       {/* Top Header Bar */}
       <div className="sb-glass-card rounded-[26px] px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
@@ -749,7 +750,12 @@ export function FingerspellingView({ onOpenMobileMenu, onSwitchToIsolated }: Fin
             </div>
 
             {/* Assembled Words Display */}
-            <div className="min-h-[100px] p-4 rounded-2xl bg-[#1D1829] border border-white/10 flex flex-wrap items-center content-start gap-2">
+            <div
+              role="status"
+              aria-live="polite"
+              aria-label="Fingerspelled text"
+              className="min-h-[100px] p-4 rounded-2xl bg-[#1D1829] border border-white/10 flex flex-wrap items-center content-start gap-2"
+            >
               {sentenceWords.map((word, idx) => (
                 <span
                   key={idx}

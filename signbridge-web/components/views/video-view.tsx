@@ -263,7 +263,9 @@ export function VideoAnalysisView() {
               <video
                 src={previewUrl}
                 controls
+                muted
                 playsInline
+                aria-label="Preview of the uploaded sign language video"
                 className="w-full h-full object-contain"
               />
             </div>
@@ -275,7 +277,16 @@ export function VideoAnalysisView() {
               }}
               onDragLeave={() => setIsDragging(false)}
               onDrop={handleDrop}
+              role="button"
+              tabIndex={0}
+              aria-label="Upload a sign language video: drop a file here or press Enter to choose one"
               onClick={() => fileInputRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault()
+                  fileInputRef.current?.click()
+                }
+              }}
               className={`aspect-video rounded-[20px] border-2 border-dashed flex flex-col items-center justify-center p-8 text-center transition cursor-pointer ${
                 isDragging
                   ? "border-amber-400 bg-[#251F35]"

@@ -183,7 +183,7 @@ export function SettingsView() {
 
           <div className="space-y-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-[#FAF6F0]">Default Model Scope</label>
+              <label htmlFor="settings-model-scope" className="text-xs font-bold text-[#FAF6F0]">Default Model Scope</label>
               <Select
                 value={preferences.modelVariant}
                 onValueChange={(val) => {
@@ -192,7 +192,7 @@ export function SettingsView() {
                   }
                 }}
               >
-                <SelectTrigger className="w-full rounded-2xl bg-[#161221] border-white/10 text-xs font-semibold">
+                <SelectTrigger id="settings-model-scope" className="w-full rounded-2xl bg-[#161221] border-white/10 text-xs font-semibold">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent className="rounded-2xl">
@@ -257,7 +257,7 @@ export function SettingsView() {
           <div className="space-y-4">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-[#FAF6F0]">Active Kokoro Voice</label>
+                <label htmlFor="settings-voice" className="text-xs font-bold text-[#FAF6F0]">Active Kokoro Voice</label>
                 <button
                   type="button"
                   onClick={() => void handleTestVoice()}
@@ -281,7 +281,7 @@ export function SettingsView() {
                   }
                 }}
               >
-                <SelectTrigger className="w-full rounded-2xl bg-[#161221] border-white/10 text-xs font-semibold">
+                <SelectTrigger id="settings-voice" className="w-full rounded-2xl bg-[#161221] border-white/10 text-xs font-semibold">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent className="rounded-2xl">
@@ -340,8 +340,9 @@ export function SettingsView() {
 
           <div className="space-y-3 pt-1">
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-[#FAF6F0]">Profile Display Name</label>
+              <label htmlFor="settings-display-name" className="text-xs font-bold text-[#FAF6F0]">Profile Display Name</label>
               <input
+                id="settings-display-name"
                 type="text"
                 value={preferences.displayName}
                 maxLength={40}

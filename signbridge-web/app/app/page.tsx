@@ -793,6 +793,7 @@ export default function SignBridgeAppPage() {
           </header>
 
           <main
+            id="main-content"
             className={`relative z-10 mx-auto w-full ${
               studioStage === "dictionary"
                 ? "max-w-[1440px] px-4 sm:px-6 pt-4 pb-6"

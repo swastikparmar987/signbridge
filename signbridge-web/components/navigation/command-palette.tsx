@@ -127,15 +127,15 @@ export function CommandPalette({
           role="dialog"
           aria-modal="true"
           aria-label="Quick Command and ASL Vocabulary Search"
-          onClick={onClose}
         >
+          {/* Clicking the dimmed backdrop closes the palette; keyboard users press Escape */}
+          <div aria-hidden="true" className="absolute inset-0" onClick={onClose} />
           <motion.div
             initial={prefersReduced ? false : { opacity: 0, scale: 0.97, y: -8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={prefersReduced ? undefined : { opacity: 0, scale: 0.97, y: -6 }}
             transition={{ duration: 0.16 }}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl rounded-[26px] bg-[#1D1829] border border-white/12 shadow-[0_28px_80px_-14px_rgba(0,0,0,0.85)] overflow-hidden"
+            className="relative w-full max-w-xl rounded-[26px] bg-[#1D1829] border border-white/12 shadow-[0_28px_80px_-14px_rgba(0,0,0,0.85)] overflow-hidden"
           >
             <div className="flex items-center gap-3 px-5 py-4 border-b border-white/10">
               <Search className="w-4 h-4 text-amber-400 shrink-0" />

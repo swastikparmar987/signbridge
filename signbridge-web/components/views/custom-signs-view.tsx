@@ -791,7 +791,7 @@ export function CustomSignsView({
                 <Search className="w-5 h-5 text-[#7E7890] absolute left-4 top-1/2 -translate-y-1/2" />
                 <input
                   value={glossQuery}
-                  autoFocus
+                  aria-label="Search for a sign to teach"
                   onChange={(e) => setGlossQuery(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && customQueryNormalized) {

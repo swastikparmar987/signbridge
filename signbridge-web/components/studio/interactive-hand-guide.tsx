@@ -221,8 +221,18 @@ export function InteractiveHandGuide({ mode, activeLabel }: InteractiveHandGuide
 
       <div
         ref={mountRef}
+        role="button"
+        tabIndex={0}
+        aria-label={expanded ? "3D hand guide. Drag to rotate the hand." : "3D hand guide. Press Enter to expand."}
+        aria-expanded={expanded}
         onClick={() => {
           if (!expanded) setExpanded(true)
+        }}
+        onKeyDown={(e) => {
+          if ((e.key === "Enter" || e.key === " ") && !expanded) {
+            e.preventDefault()
+            setExpanded(true)
+          }
         }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

@@ -7,6 +7,7 @@ import tempfile
 import json
 import logging
 from datetime import datetime, timezone
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Dict, Any, Literal, Optional, Union
 
@@ -39,6 +40,7 @@ from signbridge.language.qwen_service import QwenLanguageService
 from signbridge.language.groq_service import GroqLanguageService
 from signbridge.language.asl_grammar import asl_rules_to_english
 from signbridge.tts.service import KokoroTTSService
+from signbridge.web.security import DEFAULT_RATE_LIMITS, SecurityMiddleware, SlidingWindowRateLimiter
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 PRODUCTION_CHECKPOINT = PROJECT_ROOT / "trained_models" / "production" / "best_model.pth"
@@ -55,7 +57,14 @@ SPLITS_DIR = PROJECT_ROOT / "dataset" / "ASL_Citizen" / "splits"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    _warm_up()
+    yield
+
+
 app = FastAPI(
+    lifespan=_lifespan,
     title="SignBridge API & Application",
     description="Sign Language Recognition & Learning System API",
     version="1.0.0",
@@ -83,6 +92,9 @@ app.add_middleware(
     allow_methods=["GET", "POST", "HEAD", "OPTIONS"],
     allow_headers=["Content-Type"],
 )
+
+rate_limiter = SlidingWindowRateLimiter(DEFAULT_RATE_LIMITS)
+app.add_middleware(SecurityMiddleware, limiter=rate_limiter)
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 ALLOWED_VIDEO_SUFFIXES = {".mp4", ".mov", ".webm", ".avi", ".m4v"}
@@ -252,14 +264,14 @@ def init_dataset_mappings():
     _elite_glosses = {g.upper() for g in _read_csv_col(PROJECT_ROOT / "signbridge_elite_glosses.csv", "Gloss")}
 
 
-@app.on_event("startup")
-async def startup_event():
+def _warm_up() -> None:
+    """Load the model and dataset index once at startup so the first request is fast."""
     try:
         init_dataset_mappings()
         predictor = get_predictor()
-        print(f"✅ SignBridge loaded {len(predictor.class_names)} glosses and dataset video mapping.")
+        logger.info("SignBridge loaded %d glosses and the dataset video mapping.", len(predictor.class_names))
     except Exception as e:
-        print(f"⚠️ Startup warning: {e}")
+        logger.warning("Startup warm-up skipped: %s", e)
 
 
 # -------------------------------------------------------------------
@@ -655,7 +667,9 @@ async def teach_me_something():
     init_dataset_mappings()
     predictor = get_predictor()
 
-    pool = list(_elite_glosses or _demo_ready_glosses or predictor.class_names)
+    known = set(predictor.class_names)
+    # Only suggest signs the model can actually recognise
+    pool = [g for g in (_elite_glosses or _demo_ready_glosses) if g in known] or list(predictor.class_names)
     selected_gloss = random.choice(pool)
 
     return await get_demonstration(selected_gloss)

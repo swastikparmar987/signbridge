@@ -208,7 +208,7 @@
         lenis.stop();
         lenis.on('scroll', ScrollTrigger.update);
         gsap.ticker.add(t => lenis.raf(t * 1000)); gsap.ticker.lagSmoothing(0);
-      } catch (e) { lenis = null }
+      } catch { lenis = null }
     }
   }
   document.querySelectorAll('a[href^="#"]').forEach(a => a.addEventListener('click', e => {
@@ -245,7 +245,6 @@
   const rail = [...document.querySelectorAll('.rail li')], mdots = [...document.querySelectorAll('.m-dots i')];
   const progressBar = document.getElementById('progressBar');
   const WORDS = ['Hello.', 'I love you.', 'Thank you.'];
-  const POSE_OF = ['HELLO', 'LOVE', 'B'];
   let typer = 0, speakT = 0;
   function typeWord(text) {
     clearInterval(typer); clearTimeout(speakT);
