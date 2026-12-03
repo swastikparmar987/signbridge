@@ -1,5 +1,6 @@
 import argparse
 from pathlib import Path
+
 import pandas as pd
 
 from signbridge.inference.predictor import SignBridgePredictor
@@ -60,4 +61,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

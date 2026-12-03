@@ -1,11 +1,11 @@
 """Torch-free post-processing helpers shared by PyTorch and ONNX predictors."""
 
-from typing import Any, Dict
+from typing import Any
 
 
 def evaluate_no_sign(
     has_ood_head: bool,
-    activity: Dict[str, Any],
+    activity: dict[str, Any],
     ood_prob: float,
     raw_conf: float,
     ood_threshold: float,
@@ -17,9 +17,6 @@ def evaluate_no_sign(
     if motion_too_low:
         return True
     confident_in_motion = (
-        activity["active_frames"] >= 5
-        and activity["motion_score"] >= 0.09
-        and raw_conf >= 62.0
-        and ood_prob >= 0.01
+        activity["active_frames"] >= 5 and activity["motion_score"] >= 0.09 and raw_conf >= 62.0 and ood_prob >= 0.01
     )
     return bool(ood_prob < ood_threshold and not confident_in_motion)

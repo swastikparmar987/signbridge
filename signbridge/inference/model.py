@@ -1,6 +1,7 @@
-from pathlib import Path
-from typing import Tuple, List, Dict, Any, Optional
 import math
+from pathlib import Path
+from typing import Any
+
 import torch
 import torch.nn as nn
 
@@ -36,7 +37,7 @@ class BiGRUAttentionPoolingClassifier(nn.Module):
     1. Learnable Additive Attention Pooling across all 32 frames [B, 512]
     2. Global Temporal Mean Pooling [B, 512]
     3. Global Temporal Max Pooling [B, 512]
-    
+
     Fused Features: Concatenation of all 3 -> [B, 1536]
     Head: LayerNorm(1536) -> Dropout(0.3) -> Linear(1536, num_classes) -> [B, num_classes]
     """
@@ -116,9 +117,7 @@ class BiGRUAttentionPoolingClassifier(nn.Module):
         max_context = torch.max(gru_output, dim=1).values  # shape: [Batch, 512]
 
         # 4. Feature Fusion
-        fused_features = torch.cat(
-            [attention_context, mean_context, max_context], dim=1
-        )  # shape: [Batch, 1536]
+        fused_features = torch.cat([attention_context, mean_context, max_context], dim=1)  # shape: [Batch, 1536]
 
         # 5. Classification Head
         normed = self.layer_norm(fused_features)  # shape: [Batch, 1536]
@@ -126,7 +125,6 @@ class BiGRUAttentionPoolingClassifier(nn.Module):
         logits = self.classifier(dropped)  # shape: [Batch, num_classes]
 
         return logits
-
 
 
 def get_default_device() -> torch.device:
@@ -140,15 +138,15 @@ def get_default_device() -> torch.device:
 
 def load_signbridge_model(
     checkpoint_path: Path | str,
-    device: Optional[torch.device] = None,
-) -> Tuple[nn.Module, List[str], Dict[str, Any]]:
+    device: torch.device | None = None,
+) -> tuple[nn.Module, list[str], dict[str, Any]]:
     """
     Load SignBridge model from checkpoint (supports both GRUClassifier and BiGRUAttentionPoolingClassifier).
-    
+
     Args:
         checkpoint_path: Path to checkpoint .pth file
         device: Target torch.device (defaults to auto MPS/CUDA/CPU selection)
-        
+
     Returns:
         Tuple of (model, class_names, checkpoint_metadata)
     """
@@ -170,24 +168,27 @@ def load_signbridge_model(
 
     # Detect architecture type
     arch_name = checkpoint.get("architecture", "")
-    is_conformer = arch_name == "SignConformerClassifier" or ("stem.b1.weight" in state_dict and "blocks.0.qkv.weight" in state_dict)
-    is_pyramid_gru = arch_name == "SignPyramidBiGRUClassifier" or ("stem.b1.weight" in state_dict and "gru_layers.0.weight_ih_l0" in state_dict)
-    is_stgcn = (
-        arch_name == "STGCNArcFaceClassifier"
-        or "block1.gcn.conv.weight" in state_dict
+    is_conformer = arch_name == "SignConformerClassifier" or (
+        "stem.b1.weight" in state_dict and "blocks.0.qkv.weight" in state_dict
     )
-    is_exp11_adapter = (
-        arch_name == "Exp11AdapterClassifier"
-        or "adapter.weight" in state_dict
+    is_pyramid_gru = arch_name == "SignPyramidBiGRUClassifier" or (
+        "stem.b1.weight" in state_dict and "gru_layers.0.weight_ih_l0" in state_dict
     )
-    is_bigru_attention = (
-        arch_name == "BiGRUAttentionPoolingClassifier"
-        or ("attention_net.0.weight" in state_dict and arch_name != "BiGRUArcFaceClassifier" and not is_exp11_adapter and not is_stgcn and not is_conformer and not is_pyramid_gru)
+    is_stgcn = arch_name == "STGCNArcFaceClassifier" or "block1.gcn.conv.weight" in state_dict
+    is_exp11_adapter = arch_name == "Exp11AdapterClassifier" or "adapter.weight" in state_dict
+    is_bigru_attention = arch_name == "BiGRUAttentionPoolingClassifier" or (
+        "attention_net.0.weight" in state_dict
+        and arch_name != "BiGRUArcFaceClassifier"
+        and not is_exp11_adapter
+        and not is_stgcn
+        and not is_conformer
+        and not is_pyramid_gru
     )
     is_arcface = arch_name == "BiGRUArcFaceClassifier" and not is_exp11_adapter and not is_stgcn
 
     if is_conformer:
         from signbridge.models.architectures import SignConformerClassifier
+
         model = SignConformerClassifier(
             input_size=input_size,
             d_model=checkpoint.get("d_model", hidden_size),
@@ -203,6 +204,7 @@ def load_signbridge_model(
         )
     elif is_pyramid_gru:
         from signbridge.models.architectures import SignPyramidBiGRUClassifier
+
         model = SignPyramidBiGRUClassifier(
             input_size=input_size,
             d_model=checkpoint.get("d_model", 384),
@@ -217,6 +219,7 @@ def load_signbridge_model(
         )
     elif is_stgcn:
         from signbridge.models.stgcn import STGCNArcFaceClassifier
+
         dropout_p = checkpoint.get("dropout_p", 0.3)
         s = checkpoint.get("s", 30.0)
         m = checkpoint.get("m", 0.25)
@@ -308,6 +311,7 @@ class BiGRUArcFaceClassifier(nn.Module):
     2-Layer Bidirectional GRU with Triple Temporal Feature Aggregation:
     Uses ArcFace (ArcMarginProduct) for the classification head.
     """
+
     def __init__(
         self,
         input_size: int = 126,
@@ -327,7 +331,7 @@ class BiGRUArcFaceClassifier(nn.Module):
         self.bidirectional = True
         self.gru_feature_dim = hidden_size * 2
         self.fused_dim = self.gru_feature_dim * 3
-        
+
         self.gru = nn.GRU(
             input_size=input_size,
             hidden_size=hidden_size,
@@ -335,18 +339,18 @@ class BiGRUArcFaceClassifier(nn.Module):
             batch_first=True,
             bidirectional=True,
         )
-        
+
         self.attention_net = nn.Sequential(
             nn.Linear(self.gru_feature_dim, attention_hidden_dim),
             nn.Tanh(),
             nn.Linear(attention_hidden_dim, 1),
         )
-        
+
         self.layer_norm = nn.LayerNorm(self.fused_dim)
         self.dropout = nn.Dropout(p=dropout_p)
-        
-        # In inference/model.py we might not want to import ArcMarginProduct directly 
-        # to avoid circular deps or because it's in training. But since training imports 
+
+        # In inference/model.py we might not want to import ArcMarginProduct directly
+        # to avoid circular deps or because it's in training. But since training imports
         # from inference, we can import it here safely or just copy the linear layer for inference.
         # Actually, let's just make it a Linear layer for inference to avoid importing ArcFace here.
         # Wait, if we save the model, we need to load ArcFace weights.
@@ -389,11 +393,13 @@ class BiGRUArcFaceClassifier(nn.Module):
 
     def extract_embedding(self, x: torch.Tensor) -> torch.Tensor:
         import torch.nn.functional as F
+
         return F.normalize(self._fused_embedding(x), p=2, dim=1)
 
     def forward(self, x: torch.Tensor, label=None) -> torch.Tensor:
         dropped = self._fused_embedding(x)
         import torch.nn.functional as F
+
         cosine = F.linear(F.normalize(dropped), F.normalize(self.classifier.weight))
         if label is not None and self.m > 0:
             sine = torch.sqrt(torch.clamp(1.0 - cosine.pow(2), min=1e-6))
@@ -411,6 +417,7 @@ class Exp11AdapterClassifier(nn.Module):
     Initializes adapter weight to [I_126 | 0_126] and bias to 0 so that
     Linear([XYZ, Velocity]) = XYZ at step 0.
     """
+
     def __init__(
         self,
         backbone: BiGRUArcFaceClassifier,
@@ -431,10 +438,9 @@ class Exp11AdapterClassifier(nn.Module):
         with torch.no_grad():
             self.adapter.weight.zero_()
             self.adapter.bias.zero_()
-            self.adapter.weight[:, :self.adapter_output_size] = torch.eye(self.adapter_output_size)
+            self.adapter.weight[:, : self.adapter_output_size] = torch.eye(self.adapter_output_size)
 
-    def forward(self, x: torch.Tensor, label: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, label: torch.Tensor | None = None) -> torch.Tensor:
         # x shape: (B, T, 252)
         adapted_x = self.adapter(x)  # shape: (B, T, 126)
         return self.backbone(adapted_x, label=label)
-

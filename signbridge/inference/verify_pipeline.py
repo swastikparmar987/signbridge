@@ -1,12 +1,11 @@
-import sys
 from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import torch
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
-from signbridge.inference.model import GRUClassifier, load_signbridge_model, get_default_device
 from signbridge.inference.predictor import SignBridgePredictor
 from signbridge.preprocessing.normalize import normalize_sequence
 
@@ -22,10 +21,7 @@ class SignLanguageTestDataset(Dataset):
         self.dataframe = dataframe.reset_index(drop=True)
         self.cache_dir = Path(cache_dir)
         self.gloss_to_idx = gloss_to_idx
-        self.indices = [
-            idx for idx in range(len(self.dataframe))
-            if (self.cache_dir / f"{idx}.npy").exists()
-        ]
+        self.indices = [idx for idx in range(len(self.dataframe)) if (self.cache_dir / f"{idx}.npy").exists()]
 
     def __len__(self):
         return len(self.indices)
@@ -114,7 +110,7 @@ def verify_pipeline():
         v_res = predictor.predict_video(sample_video, top_k=5)
         print(f"   Video: {sample_video.name}")
         print(f"   Top-1 Prediction: {v_res['predicted_gloss']} ({v_res['confidence']:.2f}%)")
-        assert v_res['predicted_gloss'] == "APPLE", "Video inference failed on sample APPLE video!"
+        assert v_res["predicted_gloss"] == "APPLE", "Video inference failed on sample APPLE video!"
         print("   ✅ Video Landmark Extraction and Model Inference Verified.")
 
     print("\n" + "=" * 75)
@@ -124,4 +120,3 @@ def verify_pipeline():
 
 if __name__ == "__main__":
     verify_pipeline()
-

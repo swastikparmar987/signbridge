@@ -1,23 +1,24 @@
-from pathlib import Path
-from typing import List, Dict, Any, Union, Optional, Tuple
 import json
 import logging
 import os
 import time
+from pathlib import Path
+from typing import Any
+
 import numpy as np
 
-logger = logging.getLogger(__name__)
+from signbridge.inference.postprocess import evaluate_no_sign
+from signbridge.preprocessing.features import build_exp14_features, build_xyz_velocity_features
+from signbridge.preprocessing.kinematics import build_kinematic_v2_features
+from signbridge.preprocessing.landmarks import compute_sequence_activity, stabilize_hand_sequence
+from signbridge.preprocessing.normalize import normalize_sequence
 
 try:
     import onnxruntime as ort
 except ImportError:
     ort = None
 
-from signbridge.inference.postprocess import evaluate_no_sign
-from signbridge.preprocessing.kinematics import build_kinematic_v2_features
-from signbridge.preprocessing.landmarks import compute_sequence_activity, stabilize_hand_sequence
-from signbridge.preprocessing.normalize import normalize_sequence
-from signbridge.preprocessing.features import build_exp14_features, build_xyz_velocity_features
+logger = logging.getLogger(__name__)
 
 
 class SignBridgeONNXPredictor:
@@ -28,23 +29,27 @@ class SignBridgeONNXPredictor:
 
     def __init__(
         self,
-        model_path: Optional[Union[Path, str]] = None,
-        class_names_path: Optional[Union[Path, str]] = None,
+        model_path: Path | str | None = None,
+        class_names_path: Path | str | None = None,
     ):
         base_dir = Path(__file__).resolve().parent.parent.parent
         self.model_path = Path(model_path) if model_path else base_dir / "trained_models" / "production" / "model.onnx"
-        self.class_names_path = Path(class_names_path) if class_names_path else base_dir / "trained_models" / "production" / "class_names.json"
+        self.class_names_path = (
+            Path(class_names_path)
+            if class_names_path
+            else base_dir / "trained_models" / "production" / "class_names.json"
+        )
 
         if not self.class_names_path.exists():
             raise FileNotFoundError(f"Class names file not found at: {self.class_names_path}")
 
-        with open(self.class_names_path, "r", encoding="utf-8") as f:
-            self.class_names: List[str] = json.load(f)
+        with open(self.class_names_path, encoding="utf-8") as f:
+            self.class_names: list[str] = json.load(f)
 
         self.num_classes = len(self.class_names)
-        self.session: Optional[Any] = None
-        self.input_name: Optional[str] = None
-        self.output_name: Optional[str] = None
+        self.session: Any | None = None
+        self.input_name: str | None = None
+        self.output_name: str | None = None
         self.input_size: int = 261
 
         if ort is not None and self.model_path.exists():
@@ -95,7 +100,7 @@ class SignBridgeONNXPredictor:
         sequence: np.ndarray,
         is_normalized: bool = False,
         top_k: int = 5,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Run inference on landmark sequence.
         Returns Top-K glosses with confidence percentages matching SignBridgePredictor format.
@@ -147,9 +152,9 @@ class KinematicEnsembleONNXPredictor:
 
     def __init__(
         self,
-        ensemble_config_path: Optional[Union[Path, str]] = None,
-        onnx_dir: Optional[Union[Path, str]] = None,
-        class_names_path: Optional[Union[Path, str]] = None,
+        ensemble_config_path: Path | str | None = None,
+        onnx_dir: Path | str | None = None,
+        class_names_path: Path | str | None = None,
     ):
         if ort is None:
             raise RuntimeError("onnxruntime is required for KinematicEnsembleONNXPredictor")
@@ -174,10 +179,14 @@ class KinematicEnsembleONNXPredictor:
         if not self.class_names_path.exists():
             raise FileNotFoundError(f"Class names file not found at: {self.class_names_path}")
 
-        with open(self.class_names_path, "r", encoding="utf-8") as f:
-            self.class_names: List[str] = json.load(f)
+        with open(self.class_names_path, encoding="utf-8") as f:
+            self.class_names: list[str] = json.load(f)
 
-        cfg = json.loads(self.ensemble_config_path.read_text(encoding="utf-8")) if self.ensemble_config_path.exists() else {}
+        cfg = (
+            json.loads(self.ensemble_config_path.read_text(encoding="utf-8"))
+            if self.ensemble_config_path.exists()
+            else {}
+        )
         self.num_classes = len(self.class_names)
         self.input_size = 476
         self.device = "onnx-cpu"
@@ -196,7 +205,7 @@ class KinematicEnsembleONNXPredictor:
             {"name": "exp17_pyramid_bigru", "onnx": "exp17.onnx", "weight": 0.45, "temperature": 1.15},
         ]
         entries = cfg.get("members", default_members)
-        loaded: List[Tuple[Any, float, float, str]] = []
+        loaded: list[tuple[Any, float, float, str]] = []
         for entry in entries:
             w = max(0.0, float(entry.get("weight", 1.0)))
             if w <= 0.0:
@@ -214,7 +223,7 @@ class KinematicEnsembleONNXPredictor:
             )
 
         total_w = sum(item[1] for item in loaded)
-        self.members: List[Tuple[Any, float, float, str]] = [
+        self.members: list[tuple[Any, float, float, str]] = [
             (sess, w / max(1e-8, total_w), temp, name) for sess, w, temp, name in loaded
         ]
         self.metadata = {
@@ -229,8 +238,8 @@ class KinematicEnsembleONNXPredictor:
             self.num_classes,
         )
 
-    def _resolve_onnx_path(self, base_dir: Path, entry: Dict[str, Any]) -> Optional[Path]:
-        candidates: List[Path] = []
+    def _resolve_onnx_path(self, base_dir: Path, entry: dict[str, Any]) -> Path | None:
+        candidates: list[Path] = []
         prefer_int8 = os.environ.get("SIGNBRIDGE_ONNX_INT8", "").strip().lower() in {"1", "true", "yes"}
         if entry.get("onnx"):
             p = Path(entry["onnx"])
@@ -266,9 +275,7 @@ class KinematicEnsembleONNXPredictor:
         elif raw_arr.ndim == 2 and raw_arr.shape[1] == self.input_size:
             feats = raw_arr
         else:
-            raise ValueError(
-                f"Expected shape (T, 42, 3), (T, 126), or (T, {self.input_size}), got {raw_arr.shape}"
-            )
+            raise ValueError(f"Expected shape (T, 42, 3), (T, 126), or (T, {self.input_size}), got {raw_arr.shape}")
         return np.expand_dims(feats.astype(np.float32), axis=0)
 
     def extract_embedding(
@@ -287,7 +294,7 @@ class KinematicEnsembleONNXPredictor:
         sequence: np.ndarray,
         is_normalized: bool = False,
         top_k: int = 5,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         _ = is_normalized
         t0 = time.perf_counter()
         raw_arr = self._to_raw_array(sequence)
@@ -298,9 +305,9 @@ class KinematicEnsembleONNXPredictor:
         )
         feats_batch = self._prepare_v2_batch(raw_arr)
 
-        blended_probs: Optional[np.ndarray] = None
+        blended_probs: np.ndarray | None = None
         weighted_ood = 0.0
-        primary_emb: Optional[np.ndarray] = None
+        primary_emb: np.ndarray | None = None
 
         for idx, (sess, w, temp, _) in enumerate(self.members):
             logits, ood_logit, emb = sess.run(None, {"features": feats_batch})
@@ -330,9 +337,7 @@ class KinematicEnsembleONNXPredictor:
 
         raw_gloss = predictions[0]["gloss"]
         raw_conf = predictions[0]["confidence"]
-        is_no_sign = evaluate_no_sign(
-            self.has_ood_head, activity, weighted_ood, raw_conf, self.ood_threshold
-        )
+        is_no_sign = evaluate_no_sign(self.has_ood_head, activity, weighted_ood, raw_conf, self.ood_threshold)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         return {
             "predicted_gloss": "NO_SIGN" if is_no_sign else raw_gloss,
@@ -349,13 +354,13 @@ class KinematicEnsembleONNXPredictor:
             "engine": "onnxruntime",
         }
 
-    def predict_cache(self, cache_path: Path | str, top_k: int = 5) -> Dict[str, Any]:
+    def predict_cache(self, cache_path: Path | str, top_k: int = 5) -> dict[str, Any]:
         raw_sequence = np.load(Path(cache_path)).astype(np.float32)
         res = self.predict_sequence(raw_sequence, is_normalized=False, top_k=top_k)
         res["cache_path"] = str(cache_path)
         return res
 
-    def predict_video(self, video_path: Path | str, num_frames: int = 32, top_k: int = 5) -> Dict[str, Any]:
+    def predict_video(self, video_path: Path | str, num_frames: int = 32, top_k: int = 5) -> dict[str, Any]:
         from signbridge.preprocessing.landmarks import extract_hand_sequence
 
         raw_sequence = extract_hand_sequence(Path(video_path), num_frames=num_frames)

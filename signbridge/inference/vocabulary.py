@@ -4,45 +4,180 @@ Choosing among ~100 everyday signs instead of all 2,731 glosses makes live
 recognition far more reliable and gives the translation step clean input.
 The benchmark numbers in the README are always reported on the full vocabulary.
 """
+
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from functools import lru_cache
-from typing import Any, Dict, FrozenSet, List, Sequence, Tuple
+from typing import Any
 
 # Base words; every class matching WORD or WORD<digits> (e.g. WANT1, WANT2) is included.
-CONVERSATION_WORDS: Tuple[str, ...] = (
+CONVERSATION_WORDS: tuple[str, ...] = (
     # greetings and politeness
-    "HELLO", "BYE", "THANKYOU", "PLEASE", "SORRY", "YES", "NO", "NICE", "MEET", "WELCOME", "EXCUSE",
+    "HELLO",
+    "BYE",
+    "THANKYOU",
+    "PLEASE",
+    "SORRY",
+    "YES",
+    "NO",
+    "NICE",
+    "MEET",
+    "WELCOME",
+    "EXCUSE",
     # people and pronouns
-    "ME", "YOU", "MY", "YOUR", "HE", "WE", "THEY", "FRIEND", "FAMILY", "MOTHER", "FATHER",
-    "BROTHER", "SISTER", "BABY", "TEACHER", "STUDENT", "DOCTOR", "DEAF", "HEARING", "PERSON",
+    "ME",
+    "YOU",
+    "MY",
+    "YOUR",
+    "HE",
+    "WE",
+    "THEY",
+    "FRIEND",
+    "FAMILY",
+    "MOTHER",
+    "FATHER",
+    "BROTHER",
+    "SISTER",
+    "BABY",
+    "TEACHER",
+    "STUDENT",
+    "DOCTOR",
+    "DEAF",
+    "HEARING",
+    "PERSON",
     # questions
-    "WHAT", "WHERE", "WHEN", "WHO", "WHY", "HOW", "WHICH",
+    "WHAT",
+    "WHERE",
+    "WHEN",
+    "WHO",
+    "WHY",
+    "HOW",
+    "WHICH",
     # verbs and needs
-    "WANT", "NEED", "LIKE", "LOVE", "HAVE", "GO", "COME", "EAT", "DRINK", "HELP", "LEARN", "SIGN",
-    "UNDERSTAND", "KNOW", "THINK", "WORK", "PLAY", "SLEEP", "BUY", "MAKE", "SEE", "LOOK", "WAIT",
-    "STOP", "FINISH", "WILL", "CAN", "NOT", "MORE", "AGAIN", "NAME",
+    "WANT",
+    "NEED",
+    "LIKE",
+    "LOVE",
+    "HAVE",
+    "GO",
+    "COME",
+    "EAT",
+    "DRINK",
+    "HELP",
+    "LEARN",
+    "SIGN",
+    "UNDERSTAND",
+    "KNOW",
+    "THINK",
+    "WORK",
+    "PLAY",
+    "SLEEP",
+    "BUY",
+    "MAKE",
+    "SEE",
+    "LOOK",
+    "WAIT",
+    "STOP",
+    "FINISH",
+    "WILL",
+    "CAN",
+    "NOT",
+    "MORE",
+    "AGAIN",
+    "NAME",
     # things and places
-    "WATER", "HOME", "SCHOOL", "BATHROOM", "HOSPITAL", "BOOK", "PHONE", "CAR", "MONEY", "FOOD",
-    "STORE", "CLASS", "COLLEGE",
+    "WATER",
+    "HOME",
+    "SCHOOL",
+    "BATHROOM",
+    "HOSPITAL",
+    "BOOK",
+    "PHONE",
+    "CAR",
+    "MONEY",
+    "FOOD",
+    "STORE",
+    "CLASS",
+    "COLLEGE",
     # time
-    "TODAY", "TOMORROW", "YESTERDAY", "NOW", "LATER", "MORNING", "NIGHT", "TIME", "DAY", "WEEK",
+    "TODAY",
+    "TOMORROW",
+    "YESTERDAY",
+    "NOW",
+    "LATER",
+    "MORNING",
+    "NIGHT",
+    "TIME",
+    "DAY",
+    "WEEK",
     # feelings and descriptions
-    "GOOD", "BAD", "HAPPY", "SAD", "TIRED", "HUNGRY", "SICK", "FINE", "BEAUTIFUL", "HOT", "COLD",
+    "GOOD",
+    "BAD",
+    "HAPPY",
+    "SAD",
+    "TIRED",
+    "HUNGRY",
+    "SICK",
+    "FINE",
+    "BEAUTIFUL",
+    "HOT",
+    "COLD",
 )
 
 # Demo vocabulary: everyday signs that scored >=91% top-1 (most 100%) on the ASL Citizen
 # test set in conversation mode. Fewer, highly separable choices make live demos reliable.
-DEMO_WORDS: Tuple[str, ...] = (
-    "HELLO", "BYE", "YES", "NO", "SORRY", "NAME",
-    "ME", "MY", "YOU", "YOUR", "WE", "FAMILY", "FRIEND", "TEACHER", "STUDENT",
-    "WHERE", "WHY", "WHICH",
-    "HAVE", "LEARN", "SIGN", "SEE", "UNDERSTAND", "THINK", "NEED", "LIKE", "LOVE", "WORK",
-    "EAT", "DRINK", "SLEEP", "FINISH", "MORE",
-    "WATER", "HOME", "PHONE", "BOOK", "CAR", "CLASS",
-    "NOW", "LATER", "YESTERDAY", "MORNING",
-    "HAPPY", "SAD", "TIRED", "SICK", "COLD", "HEARING",
+DEMO_WORDS: tuple[str, ...] = (
+    "HELLO",
+    "BYE",
+    "YES",
+    "NO",
+    "SORRY",
+    "NAME",
+    "ME",
+    "MY",
+    "YOU",
+    "YOUR",
+    "WE",
+    "FAMILY",
+    "FRIEND",
+    "TEACHER",
+    "STUDENT",
+    "WHERE",
+    "WHY",
+    "WHICH",
+    "HAVE",
+    "LEARN",
+    "SIGN",
+    "SEE",
+    "UNDERSTAND",
+    "THINK",
+    "NEED",
+    "LIKE",
+    "LOVE",
+    "WORK",
+    "EAT",
+    "DRINK",
+    "SLEEP",
+    "FINISH",
+    "MORE",
+    "WATER",
+    "HOME",
+    "PHONE",
+    "BOOK",
+    "CAR",
+    "CLASS",
+    "NOW",
+    "LATER",
+    "YESTERDAY",
+    "MORNING",
+    "HAPPY",
+    "SAD",
+    "TIRED",
+    "SICK",
+    "COLD",
+    "HEARING",
 )
 
 # Renormalise over at least this much probability mass, so a sign that is not in the
@@ -51,18 +186,18 @@ DEMO_WORDS: Tuple[str, ...] = (
 MIN_RENORM_MASS = 0.35
 
 
-def _expand_words(words: Tuple[str, ...], class_names: Tuple[str, ...]) -> FrozenSet[str]:
+def _expand_words(words: tuple[str, ...], class_names: tuple[str, ...]) -> frozenset[str]:
     patterns = [re.compile(re.escape(w) + r"\d*") for w in words]
     return frozenset(g for g in class_names if any(p.fullmatch(g) for p in patterns))
 
 
 @lru_cache(maxsize=8)
-def conversation_glosses(class_names: Tuple[str, ...]) -> FrozenSet[str]:
+def conversation_glosses(class_names: tuple[str, ...]) -> frozenset[str]:
     return _expand_words(CONVERSATION_WORDS, class_names)
 
 
 @lru_cache(maxsize=8)
-def demo_glosses(class_names: Tuple[str, ...]) -> FrozenSet[str]:
+def demo_glosses(class_names: tuple[str, ...]) -> frozenset[str]:
     return _expand_words(DEMO_WORDS, class_names)
 
 
@@ -72,11 +207,11 @@ def base_word(gloss: str) -> str:
 
 
 def restrict_prediction(
-    result: Dict[str, Any],
-    allowed: FrozenSet[str],
+    result: dict[str, Any],
+    allowed: frozenset[str],
     top_k: int = 5,
     label: str = "conversation",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Keep only allowed glosses in a prediction result and renormalise their confidences.
 
     Numbered variants of one word (WANT1, WANT2) are merged: their probabilities are
@@ -85,11 +220,11 @@ def restrict_prediction(
     Expects ``result["top_k"]`` to hold the full (or a long) ranked candidate list with
     confidences in percent. NO_SIGN decisions made by the predictor are preserved.
     """
-    cands: List[Dict[str, Any]] = list(result.get("top_k") or [])
+    cands: list[dict[str, Any]] = list(result.get("top_k") or [])
     # Decide fraction-vs-percent once for the whole list, not per value (a 1.0% candidate
     # must not be mistaken for a 1.0 = 100% fraction).
     scale = 100.0 if cands and max(float(c.get("confidence") or 0.0) for c in cands) <= 1.0 else 1.0
-    merged: Dict[str, Dict[str, Any]] = {}
+    merged: dict[str, dict[str, Any]] = {}
     for c in cands:
         gloss = str(c.get("gloss", ""))
         if gloss not in allowed:
@@ -124,6 +259,6 @@ def restrict_prediction(
     return result
 
 
-def class_names_of(predictor: Any) -> Tuple[str, ...]:
+def class_names_of(predictor: Any) -> tuple[str, ...]:
     names: Sequence[str] = getattr(predictor, "class_names", None) or ()
     return tuple(names)

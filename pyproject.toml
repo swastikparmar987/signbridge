@@ -39,7 +39,7 @@ exclude_lines = [
 [tool.ruff]
 line-length = 120
 target-version = "py311"
-extend-exclude = ["signbridge-web", "api", "public", "SignBridge-*", "lets-scroll-main", "stitch_designs", "MS-ASL", "dataset", "landmark_*", "pose_cache_full", "inference"]
+extend-exclude = ["signbridge-web", "api", "public", "SignBridge-*", "MS-ASL", "dataset", "landmark_*", "pose_cache_full"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "C4", "SIM"]

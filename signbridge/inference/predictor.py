@@ -1,18 +1,19 @@
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import List, Dict, Any, Tuple, Union, Optional
+from typing import Any
+
 import numpy as np
 import torch
 import torch.nn.functional as F
 
-from signbridge.inference.model import GRUClassifier, load_signbridge_model, get_default_device
-from signbridge.preprocessing.normalize import normalize_sequence
+from signbridge.inference.model import get_default_device, load_signbridge_model
 from signbridge.preprocessing.landmarks import (
     compute_sequence_activity,
     extract_hand_sequence,
     stabilize_hand_sequence,
 )
+from signbridge.preprocessing.normalize import normalize_sequence
 
 
 class SignBridgePredictor:
@@ -25,8 +26,8 @@ class SignBridgePredictor:
     def __init__(
         self,
         checkpoint_path: Path | str,
-        device: Optional[torch.device] = None,
-        ood_threshold: Optional[float] = None,
+        device: torch.device | None = None,
+        ood_threshold: float | None = None,
     ):
         self.checkpoint_path = Path(checkpoint_path)
         self._explicit_device = device is not None
@@ -42,9 +43,7 @@ class SignBridgePredictor:
             self.model.eval()
 
         self.input_size = int(self.metadata["input_size"])
-        self.stabilize_landmarks = bool(
-            self.metadata.get("stabilize_landmarks", self.input_size == 476)
-        )
+        self.stabilize_landmarks = bool(self.metadata.get("stabilize_landmarks", self.input_size == 476))
         self.has_ood_head = hasattr(self.model, "forward_with_aux")
         default_ood = max(0.15, float(self.metadata.get("ood_threshold", 0.15)))
         self.ood_threshold = float(ood_threshold if ood_threshold is not None else default_ood)
@@ -61,6 +60,7 @@ class SignBridgePredictor:
         if sequence.ndim == 3 and sequence.shape[1:] == (42, 3):
             if self.input_size == 476:
                 from signbridge.preprocessing.kinematics import build_kinematic_v2_features
+
                 seq_in = stabilize_hand_sequence(sequence) if self.stabilize_landmarks else sequence
                 sequence = build_kinematic_v2_features(seq_in)
             else:
@@ -72,9 +72,11 @@ class SignBridgePredictor:
 
                 if self.input_size == 252:
                     from signbridge.preprocessing.features import build_xyz_velocity_features
+
                     sequence = build_xyz_velocity_features(norm_sequence)
                 elif self.input_size in [255, 258, 261]:
                     from signbridge.preprocessing.features import build_exp14_features
+
                     mode_map = {255: "a", 258: "b", 261: "c"}
                     sequence = build_exp14_features(raw_sequence, norm_sequence, feature_mode=mode_map[self.input_size])
                 else:
@@ -100,7 +102,7 @@ class SignBridgePredictor:
         self,
         sequence: np.ndarray,
         is_normalized: bool = False,
-    ) -> Tuple[np.ndarray, float, Optional[np.ndarray], Dict[str, Any]]:
+    ) -> tuple[np.ndarray, float, np.ndarray | None, dict[str, Any]]:
         raw_arr = self._to_raw_array(sequence)
         activity = (
             compute_sequence_activity(raw_arr)
@@ -116,7 +118,11 @@ class SignBridgePredictor:
             else:
                 logits_t = self.model(tensor_input)
                 ood_prob = 1.0
-                emb = self.model.extract_embedding(tensor_input)[0].cpu().numpy() if hasattr(self.model, "extract_embedding") else None
+                emb = (
+                    self.model.extract_embedding(tensor_input)[0].cpu().numpy()
+                    if hasattr(self.model, "extract_embedding")
+                    else None
+                )
         return logits_t[0].cpu().numpy(), ood_prob, emb, activity
 
     def predict_sequence(
@@ -125,7 +131,7 @@ class SignBridgePredictor:
         is_normalized: bool = False,
         top_k: int = 5,
         temperature: float = 1.0,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Run inference on numpy landmark sequence with kinematic OOD gating.
         """
@@ -148,9 +154,7 @@ class SignBridgePredictor:
 
         raw_gloss = predictions[0]["gloss"]
         raw_conf = predictions[0]["confidence"]
-        is_no_sign = _evaluate_no_sign(
-            self.has_ood_head, activity, ood_prob, raw_conf, self.ood_threshold
-        )
+        is_no_sign = _evaluate_no_sign(self.has_ood_head, activity, ood_prob, raw_conf, self.ood_threshold)
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         return {
@@ -171,14 +175,14 @@ class SignBridgePredictor:
         self,
         cache_path: Path | str,
         top_k: int = 5,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Run inference on raw landmark cache file (.npy).
-        
+
         Args:
             cache_path: Path to cached .npy sequence file
             top_k: Number of top predictions to return
-            
+
         Returns:
             Dict containing predictions and cache metadata.
         """
@@ -196,15 +200,15 @@ class SignBridgePredictor:
         video_path: Path | str,
         num_frames: int = 32,
         top_k: int = 5,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Run inference directly on input video file (.mp4, etc.).
-        
+
         Args:
             video_path: Path to input video file
             num_frames: Target sequence length to sample
             top_k: Number of top predictions to return
-            
+
         Returns:
             Dict containing predictions and video metadata.
         """
@@ -217,7 +221,7 @@ class SignBridgePredictor:
 
 def _evaluate_no_sign(
     has_ood_head: bool,
-    activity: Dict[str, Any],
+    activity: dict[str, Any],
     ood_prob: float,
     raw_conf: float,
     ood_threshold: float,
@@ -229,10 +233,7 @@ def _evaluate_no_sign(
     if motion_too_low:
         return True
     confident_in_motion = (
-        activity["active_frames"] >= 5
-        and activity["motion_score"] >= 0.09
-        and raw_conf >= 62.0
-        and ood_prob >= 0.01
+        activity["active_frames"] >= 5 and activity["motion_score"] >= 0.09 and raw_conf >= 62.0 and ood_prob >= 0.01
     )
     return bool(ood_prob < ood_threshold and not confident_in_motion)
 
@@ -245,9 +246,9 @@ class EnsemblePredictor:
 
     def __init__(
         self,
-        predictors: List[Tuple[SignBridgePredictor, float]],
-        temperatures: Optional[List[float]] = None,
-        ood_threshold: Optional[float] = None,
+        predictors: list[tuple[SignBridgePredictor, float]],
+        temperatures: list[float] | None = None,
+        ood_threshold: float | None = None,
     ):
         if not predictors:
             raise ValueError("EnsemblePredictor requires at least one predictor.")
@@ -260,9 +261,9 @@ class EnsemblePredictor:
         self.input_size = self.primary.input_size
         self.device = self.primary.device
         self.metadata = {
-            "architecture": "Ensemble(" + "+".join(
-                str(p.metadata.get("architecture", "model")) for p, _ in predictors
-            ) + ")",
+            "architecture": "Ensemble("
+            + "+".join(str(p.metadata.get("architecture", "model")) for p, _ in predictors)
+            + ")",
             "input_size": self.input_size,
             "num_classes": len(self.class_names),
         }
@@ -284,18 +285,17 @@ class EnsemblePredictor:
         sequence: np.ndarray,
         is_normalized: bool = False,
         top_k: int = 5,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         t0 = time.perf_counter()
         if len(self.predictors) == 1:
             return self.primary.predict_sequence(sequence, is_normalized=is_normalized, top_k=top_k)
 
         futures = [
-            self._executor.submit(pred._forward_logits_and_aux, sequence, is_normalized)
-            for pred, _ in self.predictors
+            self._executor.submit(pred._forward_logits_and_aux, sequence, is_normalized) for pred, _ in self.predictors
         ]
         results = [f.result() for f in futures]
 
-        blended_probs: Optional[torch.Tensor] = None
+        blended_probs: torch.Tensor | None = None
         weighted_ood = 0.0
         ood_w_sum = 0.0
         primary_emb = None
@@ -326,9 +326,7 @@ class EnsemblePredictor:
 
         raw_gloss = predictions[0]["gloss"]
         raw_conf = predictions[0]["confidence"]
-        is_no_sign = _evaluate_no_sign(
-            self.has_ood_head, activity, final_ood, raw_conf, self.ood_threshold
-        )
+        is_no_sign = _evaluate_no_sign(self.has_ood_head, activity, final_ood, raw_conf, self.ood_threshold)
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         return {
@@ -345,15 +343,14 @@ class EnsemblePredictor:
             "embedding": primary_emb.astype(np.float32).tolist() if primary_emb is not None else [],
         }
 
-    def predict_cache(self, cache_path: Path | str, top_k: int = 5) -> Dict[str, Any]:
+    def predict_cache(self, cache_path: Path | str, top_k: int = 5) -> dict[str, Any]:
         raw_sequence = np.load(Path(cache_path)).astype(np.float32)
         res = self.predict_sequence(raw_sequence, is_normalized=False, top_k=top_k)
         res["cache_path"] = str(cache_path)
         return res
 
-    def predict_video(self, video_path: Path | str, num_frames: int = 32, top_k: int = 5) -> Dict[str, Any]:
+    def predict_video(self, video_path: Path | str, num_frames: int = 32, top_k: int = 5) -> dict[str, Any]:
         raw_sequence = extract_hand_sequence(Path(video_path), num_frames=num_frames)
         res = self.predict_sequence(raw_sequence, is_normalized=False, top_k=top_k)
         res["video_path"] = str(video_path)
         return res
-
