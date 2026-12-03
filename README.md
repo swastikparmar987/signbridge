@@ -14,6 +14,8 @@ pinned: false
 
 ### Real-time American Sign Language recognition & learning
 
+[![CI](https://github.com/swastikparmar987/signbridge/actions/workflows/ci.yml/badge.svg)](https://github.com/swastikparmar987/signbridge/actions/workflows/ci.yml)
+
 </div>
 
 ---
@@ -34,6 +36,7 @@ On the full **ASL Citizen test set (32,941 clips from 11 signers never seen in t
 - [📊 Benchmark Results](#-benchmark-results)
 - [🌐 REST API](#-rest-api)
 - [💻 CLI Tools](#-cli-tools)
+- [🧪 Testing](#-testing)
 - [📂 Project Structure](#-project-structure)
 
 ---
@@ -247,6 +250,32 @@ The verification suite checks:
 2. ✅ Class mapping parity between the checkpoint and the ASL Citizen test split
 3. ✅ Golden-sample parity on four reference indices
 4. ✅ Exact reproduction of Top-1 (34.84%) and Top-5 (61.54%) accuracy on the original baseline model
+
+---
+
+## 🧪 Testing
+
+Every push and pull request runs [CI](.github/workflows/ci.yml): lint, format check and tests for the backend; type check, lint, tests and a production build for the web app.
+
+```bash
+# Backend: ruff + pytest with coverage
+pip install -r requirements-dev.txt
+ruff check . && ruff format --check .
+PYTHONPATH=. python -m pytest --cov=signbridge
+
+# Web app: unit tests (Node's built-in runner) with coverage, lint and type check
+cd signbridge-web
+npm ci
+npm run test:coverage
+npm run lint && npx tsc --noEmit
+```
+
+| Suite | What it covers |
+|-------|----------------|
+| `tests/` (pytest) | API endpoints and request validation, security headers and rate limiting, preprocessing and feature parity, vocabulary filtering, ASL grammar, continuous segmentation and decoding, TTS service |
+| `signbridge-web/tests/` (node:test) | Response parsing and confidence normalization, two-hand slot tracking, motion-based word stroke detection, frame sampling, camera error handling, hand-skeleton drawing, feedback bus, profile helpers |
+
+Tests that need the large model weights or the dataset (not stored in git) skip themselves, so the suite runs on a fresh clone.
 
 ---
 

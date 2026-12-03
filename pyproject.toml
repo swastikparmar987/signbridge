@@ -9,6 +9,7 @@ filterwarnings = [
     "ignore::DeprecationWarning:fastapi.*",
     "ignore:.*httpx.*:DeprecationWarning",
     "ignore:.*CallSpec2.*",
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
 ]
 
 [tool.coverage.run]

@@ -1,0 +1,6 @@
+# Test and lint tooling. Installs the lightweight production stack (ONNX, no PyTorch) plus test tools.
+-r requirements-render.txt
+pandas>=2.0.0
+pytest>=8.0.0
+pytest-cov>=5.0.0
+ruff>=0.6.0
