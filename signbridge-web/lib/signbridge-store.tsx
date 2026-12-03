@@ -5,38 +5,15 @@ import * as React from "react"
 export type RecognitionMode = "Continuous" | "Word" | "Fingerspelling"
 export type StudioWindowId = "custom-learner" | "video" | "dictionary" | "practice"
 
-export const DEFAULT_DISPLAY_NAME = "Learner"
+import {
+  createFreshUserId,
+  DEFAULT_DISPLAY_NAME,
+  formatSessionTimestamp,
+  getDisplayInitials,
+  getTimeGreetingForName
+} from "@/lib/profile-format"
 
-export function createFreshUserId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return `sb_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`
-  }
-  const timePart = Date.now().toString(36)
-  const randPart = Math.random().toString(36).slice(2, 8)
-  return `sb_${timePart}${randPart}`.slice(0, 24)
-}
-
-export function getDisplayInitials(displayName?: string): string {
-  const cleaned = (displayName || "").trim()
-  if (!cleaned || cleaned === DEFAULT_DISPLAY_NAME) return "SB"
-  const parts = cleaned.split(/\s+/).filter(Boolean)
-  if (parts.length >= 2) {
-    return `${parts[0][0]}${parts[1][0]}`.toUpperCase()
-  }
-  return cleaned.slice(0, 2).toUpperCase()
-}
-
-export function getTimeGreetingForName(displayName?: string): string {
-  const cleaned = (displayName || "").trim()
-  const suffix = cleaned && cleaned !== DEFAULT_DISPLAY_NAME ? `, ${cleaned}` : ""
-  if (typeof window === "undefined") {
-    return suffix ? `Welcome back${suffix}` : "Welcome to SignBridge"
-  }
-  const hour = new Date().getHours()
-  if (hour < 12) return `Good Morning${suffix}`
-  if (hour < 17) return `Good Afternoon${suffix}`
-  return `Good Evening${suffix}`
-}
+export { createFreshUserId, DEFAULT_DISPLAY_NAME, formatSessionTimestamp, getDisplayInitials, getTimeGreetingForName }
 
 export interface SignSession {
   id: string
@@ -144,33 +121,6 @@ const DEFAULT_PERSISTED: PersistedState = {
   readNotificationIds: [],
   lastSessionNumber: 0,
   preferences: DEFAULT_PREFERENCES
-}
-
-function getLocalDateKey(date: Date = new Date()): string {
-  const y = date.getFullYear()
-  const m = String(date.getMonth() + 1).padStart(2, "0")
-  const d = String(date.getDate()).padStart(2, "0")
-  return `${y}-${m}-${d}`
-}
-
-export function formatSessionTimestamp(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ""
-  const now = new Date()
-  const todayKey = getLocalDateKey(now)
-  const yesterday = new Date(now)
-  yesterday.setDate(now.getDate() - 1)
-  const yesterdayKey = getLocalDateKey(yesterday)
-  const targetKey = getLocalDateKey(date)
-
-  const timeStr = date.toLocaleTimeString([], {
-    hour: "numeric",
-    minute: "2-digit"
-  })
-
-  if (targetKey === todayKey) return `Today, ${timeStr}`
-  if (targetKey === yesterdayKey) return `Yesterday, ${timeStr}`
-  return `${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${timeStr}`
 }
 
 interface SignBridgeContextValue {

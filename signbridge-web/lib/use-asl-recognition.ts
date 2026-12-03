@@ -15,12 +15,41 @@ import {
   setMediaPipeHandsListener
 } from "@/lib/mediapipe-hands"
 import { emitFeedback, type FeedbackPoint } from "@/lib/feedback/bus"
+import { toCameraError, UNSUPPORTED_CAMERA_ERROR, type CameraErrorState } from "@/lib/recognition/camera-error"
+import { drawHandSkeleton } from "@/lib/recognition/draw-hands"
+import {
+  cleanConfidencePercentage,
+  formatGlossLabel,
+  inferenceIntervalMs,
+  isNoSignPrediction,
+  normalizeContinuousConfPct,
+  toGlossCandidates,
+  toLetterCandidates,
+  vocabularyFor,
+  type TopCandidateItem
+} from "@/lib/recognition/format"
+import {
+  EMPTY_WRIST_SLOTS,
+  frameDisplacement,
+  packHandsIntoFrame,
+  palmCenter,
+  trimActiveWordFrames,
+  type CapturedFrame,
+  type SlotPoints,
+  type WristSlots
+} from "@/lib/recognition/frames"
+import {
+  createWordStrokeState,
+  isStrokeComplete,
+  shouldStartStroke,
+  STROKE_ABANDON_FRAMES,
+  STROKE_COOLDOWN_MS,
+  STROKE_MOTION_DISPLACEMENT,
+  strokeFramesToPredict,
+  type WordStrokeState
+} from "@/lib/recognition/word-stroke"
 
-export interface TopCandidateItem {
-  gloss: string
-  rawGloss: string
-  confidence: number
-}
+export type { CameraErrorState, TopCandidateItem }
 
 export type RecognitionModelVariant = "production_exp13" | "demo_50"
 export type WordCaptureState = "idle" | "recording" | "analyzing"
@@ -30,47 +59,9 @@ export interface CameraDeviceOption {
   label: string
 }
 
-export interface CameraErrorState {
-  code: "permission-denied" | "not-found" | "device-busy" | "unsupported" | "unknown"
-  message: string
-}
-
 export interface LivePredictionSnapshot {
   label: string
   confidence: number
-}
-
-interface LandmarkPoint {
-  x: number
-  y: number
-  z?: number
-}
-
-function cleanConfidencePercentage(rawConf: unknown): number {
-  const val = typeof rawConf === "number" ? rawConf : parseFloat(String(rawConf ?? 0)) || 0
-  if (!Number.isFinite(val) || val <= 0) return 0
-  return Math.min(99.9, Math.max(0.1, Number(val.toFixed(1))))
-}
-
-function normalizeContinuousConfPct(rawConf: unknown): number {
-  const val = typeof rawConf === "number" ? rawConf : parseFloat(String(rawConf ?? 0)) || 0
-  if (!Number.isFinite(val) || val <= 0) return 0
-  return cleanConfidencePercentage(val <= 1.0 ? val * 100 : val)
-}
-
-/** Which recognition vocabulary the backend should rank: demo ⊂ conversation ⊂ full. */
-function vocabularyFor(prefs: { demoMode?: boolean; conversationMode?: boolean }): "demo" | "conversation" | "full" {
-  if (prefs.demoMode) return "demo"
-  return prefs.conversationMode === false ? "full" : "conversation"
-}
-
-function formatGlossLabel(gloss: string): string {
-  const cleaned = gloss.trim().replace(/\d+$/g, "")
-  return cleaned
-    .split(/[\s_]+/)
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-    .join(" ")
 }
 
 export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
@@ -123,11 +114,7 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
   const isPausedRef = React.useRef(false)
   const isProcessingFrameRef = React.useRef(false)
   const isInferencingRef = React.useRef(false)
-  const prevHandWristsRef = React.useRef<{
-    slot0: [number, number] | null
-    slot1: [number, number] | null
-    lastSeenMs: number
-  }>({ slot0: null, slot1: null, lastSeenMs: 0 })
+  const prevHandWristsRef = React.useRef<WristSlots>(EMPTY_WRIST_SLOTS)
 
   const [topCandidates, setTopCandidates] = React.useState<TopCandidateItem[]>([])
   const [modelVariant, setModelVariantState] = React.useState<RecognitionModelVariant>("production_exp13")
@@ -136,32 +123,11 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
   const captureStateRef = React.useRef<WordCaptureState>("idle")
   const [captureProgress, setCaptureProgress] = React.useState(0)
 
-  const rollingBufferRef = React.useRef<
-    Array<{ t: number; landmarks: number[][]; hasHand: boolean; disp?: number }>
-  >([])
-  const wordCaptureFramesRef = React.useRef<
-    Array<{ t: number; landmarks: number[][]; hasHand: boolean; disp?: number }>
-  >([])
+  const rollingBufferRef = React.useRef<CapturedFrame[]>([])
+  const wordCaptureFramesRef = React.useRef<CapturedFrame[]>([])
   const wordCaptureStartRef = React.useRef<number>(0)
-  const wordAutoStateRef = React.useRef<{
-    inStroke: boolean
-    frames: Array<{ t: number; landmarks: number[][]; hasHand: boolean; disp?: number }>
-    startMs: number
-    lastMotionMs: number
-    lastHandMs: number
-    cooldownUntilMs: number
-  }>({
-    inStroke: false,
-    frames: [],
-    startMs: 0,
-    lastMotionMs: 0,
-    lastHandMs: 0,
-    cooldownUntilMs: 0
-  })
-  const prevWordFramePtsRef = React.useRef<{ slot0: number[] | null; slot1: number[] | null }>({
-    slot0: null,
-    slot1: null
-  })
+  const wordAutoStateRef = React.useRef<WordStrokeState>(createWordStrokeState())
+  const prevWordFramePtsRef = React.useRef<SlotPoints>({ slot0: null, slot1: null })
   const lastInferenceTimeRef = React.useRef(0)
   const lastPredictedGlossRef = React.useRef<string>("")
   const lastCommitTimeRef = React.useRef(0)
@@ -191,14 +157,7 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
   )
 
   const resetWordAutoState = React.useCallback((cooldownUntilMs = 0) => {
-    wordAutoStateRef.current = {
-      inStroke: false,
-      frames: [],
-      startMs: 0,
-      lastMotionMs: 0,
-      lastHandMs: 0,
-      cooldownUntilMs
-    }
+    wordAutoStateRef.current = createWordStrokeState(cooldownUntilMs)
     prevWordFramePtsRef.current = { slot0: null, slot1: null }
   }, [])
 
@@ -405,14 +364,7 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
 
         if (!isMountedRef.current || modeRef.current !== "Fingerspelling") return
 
-        const rawTopK = Array.isArray(data.top_k) ? data.top_k : []
-        setTopCandidates(
-          rawTopK.slice(0, 3).map((item: { char?: string; confidence?: number }) => ({
-            gloss: String(item.char || ""),
-            rawGloss: String(item.char || ""),
-            confidence: cleanConfidencePercentage(item.confidence)
-          }))
-        )
+        setTopCandidates(toLetterCandidates(data.top_k))
 
         if (typeof data.char === "string" && data.char.trim().length > 0) {
           const ch = data.char.trim().toUpperCase()
@@ -518,17 +470,7 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
       if (liveSource && typeof liveSource.gloss === "string" && liveSource.gloss.trim()) {
         const liveGloss = formatGlossLabel(liveSource.gloss)
         const liveConf = normalizeContinuousConfPct(liveSource.confidence)
-        const rawTopK = Array.isArray(liveSource.top_k) ? liveSource.top_k : []
-        const candidates: TopCandidateItem[] = rawTopK
-          .slice(0, 3)
-          .map((item: { gloss?: string; confidence?: number }) => ({
-            gloss: formatGlossLabel(String(item.gloss || "")),
-            rawGloss: String(item.gloss || ""),
-            confidence: normalizeContinuousConfPct(item.confidence)
-          }))
-          .filter((item: TopCandidateItem) => item.gloss.length > 0)
-
-        setTopCandidates(candidates)
+        setTopCandidates(toGlossCandidates(liveSource.top_k, normalizeContinuousConfPct))
         setActivePrediction({ label: liveGloss, confidence: liveConf })
         reportInferenceTelemetry(latency, liveConf)
       } else {
@@ -578,38 +520,8 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
 
   const captureTimeoutRef = React.useRef<number | null>(null)
 
-  const trimActiveWordFrames = React.useCallback(
-    (captured: Array<{ landmarks: number[][]; hasHand: boolean }>): number[][][] => {
-      const firstHand = captured.findIndex((f) => f.hasHand)
-      if (firstHand < 0) return captured.map((f) => f.landmarks)
-      let lastHand = firstHand
-      for (let i = captured.length - 1; i >= firstHand; i--) {
-        if (captured[i].hasHand) {
-          lastHand = i
-          break
-        }
-      }
-      const start = Math.max(0, firstHand - 1)
-      const end = Math.min(captured.length - 1, lastHand + 1)
-      const sliced = captured.slice(start, end + 1)
-      if (sliced.length <= 40) {
-        return sliced.map((f) => f.landmarks)
-      }
-      const sampled32: number[][][] = []
-      for (let i = 0; i < 32; i++) {
-        const idx = Math.min(sliced.length - 1, Math.round((i * (sliced.length - 1)) / 31))
-        sampled32.push(sliced[idx].landmarks)
-      }
-      return sampled32
-    },
-    []
-  )
-
   const predictWordSequence = React.useCallback(
-    async (
-      captured: Array<{ t: number; landmarks: number[][]; hasHand: boolean; disp?: number }>,
-      source: "manual" | "auto"
-    ) => {
+    async (captured: CapturedFrame[], source: "manual" | "auto") => {
       if (isInferencingRef.current) return
       const activeCount = captured.filter((f) => f.hasHand).length
 
@@ -651,13 +563,7 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
         const rawGloss = String(data.predicted_gloss || data.gloss || "").trim()
         if (!rawGloss) return
 
-        const upperGloss = rawGloss.toUpperCase()
-        if (
-          upperGloss === "NO_SIGN" ||
-          upperGloss === "_NO_SIGN" ||
-          upperGloss === "<BLANK>" ||
-          Boolean(data.is_no_sign)
-        ) {
+        if (isNoSignPrediction(rawGloss, data.is_no_sign)) {
           reportInferenceTelemetry(latency, null)
           if (source === "manual") {
             setActivePrediction(null)
@@ -676,17 +582,7 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
         }
 
         const formatted = formatGlossLabel(rawGloss)
-        const rawTopK = Array.isArray(data.top_k) ? data.top_k : []
-        const candidates: TopCandidateItem[] = rawTopK
-          .slice(0, 3)
-          .map((item: { gloss?: string; confidence?: number }) => ({
-            gloss: formatGlossLabel(String(item.gloss || "")),
-            rawGloss: String(item.gloss || ""),
-            confidence: cleanConfidencePercentage(item.confidence)
-          }))
-          .filter((item: TopCandidateItem) => item.gloss.length > 0)
-
-        setTopCandidates(candidates)
+        setTopCandidates(toGlossCandidates(data.top_k, cleanConfidencePercentage))
         reportInferenceTelemetry(latency, conf)
         setActivePrediction({ label: formatted, confidence: conf })
 
@@ -719,7 +615,7 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
         isInferencingRef.current = false
       }
     },
-    [reportInferenceTelemetry, runNlpSmooth, trimActiveWordFrames]
+    [reportInferenceTelemetry, runNlpSmooth]
   )
 
   const finishWordCapture = React.useCallback(async () => {
@@ -797,106 +693,38 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
       )
       setIsHandDetected(hasHands)
 
-      {
-        const nowMs = performance.now()
-        const firstHand = hasHands ? results.multiHandLandmarks?.[0] : undefined
-        if (firstHand && firstHand.length >= 18) {
-          const palm = [0, 5, 9, 13, 17]
-          handPointRef.current = {
-            x: palm.reduce((a, i) => a + (firstHand[i]?.x ?? 0), 0) / palm.length,
-            y: palm.reduce((a, i) => a + (firstHand[i]?.y ?? 0), 0) / palm.length
-          }
-          lastHandSeenMsRef.current = nowMs
-          if (!handShownRef.current) {
-            handShownRef.current = true
-            emitFeedback({ type: "handFound", at: handPointRef.current })
-          }
-        } else if (handShownRef.current && nowMs - lastHandSeenMsRef.current > 450) {
-          handShownRef.current = false
-          emitFeedback({ type: "handLost" })
-        }
-      }
-
-      const frameLandmarks: number[][] = Array.from({ length: 42 }, () => [0, 0, 0])
       const nowTs = performance.now()
-
-      if (hasHands && results.multiHandLandmarks) {
-        const detectedHands = results.multiHandLandmarks.map((lms: LandmarkPoint[]) => ({
-          wristX: lms[0]?.x ?? 0,
-          wristY: lms[0]?.y ?? 0,
-          landmarks: lms
-        }))
-
-        if (detectedHands.length >= 2) {
-          detectedHands.sort((a, b) => a.wristX - b.wristX)
-          detectedHands[0].landmarks.forEach((pt: LandmarkPoint, i: number) => {
-            if (i < 21) frameLandmarks[i] = [pt.x, pt.y, pt.z || 0]
-          })
-          detectedHands[1].landmarks.forEach((pt: LandmarkPoint, i: number) => {
-            if (i < 21) frameLandmarks[21 + i] = [pt.x, pt.y, pt.z || 0]
-          })
-          prevHandWristsRef.current = {
-            slot0: [detectedHands[0].wristX, detectedHands[0].wristY],
-            slot1: [detectedHands[1].wristX, detectedHands[1].wristY],
-            lastSeenMs: nowTs
-          }
-        } else {
-          const single = detectedHands[0]
-          const prev = prevHandWristsRef.current
-          let useSlot1 = false
-          if (prev.slot0 && prev.slot1 && nowTs - prev.lastSeenMs < 480) {
-            const d0 = Math.hypot(single.wristX - prev.slot0[0], single.wristY - prev.slot0[1])
-            const d1 = Math.hypot(single.wristX - prev.slot1[0], single.wristY - prev.slot1[1])
-            if (d1 < d0 * 0.72) {
-              useSlot1 = true
-            }
-          }
-          const offset = useSlot1 ? 21 : 0
-          single.landmarks.forEach((pt: LandmarkPoint, i: number) => {
-            if (i < 21) frameLandmarks[offset + i] = [pt.x, pt.y, pt.z || 0]
-          })
-          prevHandWristsRef.current = {
-            slot0: useSlot1 ? prev.slot0 : [single.wristX, single.wristY],
-            slot1: useSlot1 ? [single.wristX, single.wristY] : null,
-            lastSeenMs: nowTs
-          }
+      const palm = hasHands ? palmCenter(results.multiHandLandmarks?.[0]) : null
+      if (palm) {
+        handPointRef.current = palm
+        lastHandSeenMsRef.current = nowTs
+        if (!handShownRef.current) {
+          handShownRef.current = true
+          emitFeedback({ type: "handFound", at: palm })
         }
+      } else if (handShownRef.current && nowTs - lastHandSeenMsRef.current > 450) {
+        handShownRef.current = false
+        emitFeedback({ type: "handLost" })
       }
 
-      let disp = 0
-      const extractPts = (offset: number): number[] | null => {
-        const w = frameLandmarks[offset]
-        const idx = frameLandmarks[offset + 8]
-        const mid = frameLandmarks[offset + 12]
-        if (!w || (w[0] === 0 && w[1] === 0 && w[2] === 0)) return null
-        return [w[0], w[1], idx[0], idx[1], mid[0], mid[1]]
-      }
-      const p0 = extractPts(0)
-      const p1 = extractPts(21)
-      const prevPts = prevWordFramePtsRef.current
-      if (p0 && prevPts.slot0) {
-        for (let k = 0; k < 6; k += 2) {
-          disp = Math.max(disp, Math.hypot(p0[k] - prevPts.slot0[k], p0[k + 1] - prevPts.slot0[k + 1]))
-        }
-      } else if (p0 && !prevPts.slot0) {
-        disp = Math.max(disp, 0.025)
-      }
-      if (p1 && prevPts.slot1) {
-        for (let k = 0; k < 6; k += 2) {
-          disp = Math.max(disp, Math.hypot(p1[k] - prevPts.slot1[k], p1[k + 1] - prevPts.slot1[k + 1]))
-        }
-      } else if (p1 && !prevPts.slot1) {
-        disp = Math.max(disp, 0.025)
-      }
-      prevWordFramePtsRef.current = { slot0: p0, slot1: p1 }
+      const packed = packHandsIntoFrame(
+        hasHands ? results.multiHandLandmarks : undefined,
+        prevHandWristsRef.current,
+        nowTs
+      )
+      const frameLandmarks = packed.frame
+      prevHandWristsRef.current = packed.slots
 
-      const entry = { t: nowTs, landmarks: frameLandmarks, hasHand: hasHands, disp }
+      const motion = frameDisplacement(frameLandmarks, prevWordFramePtsRef.current)
+      const disp = motion.disp
+      prevWordFramePtsRef.current = motion.points
+
+      const entry: CapturedFrame = { t: nowTs, landmarks: frameLandmarks, hasHand: hasHands, disp }
       rollingBufferRef.current.push(entry)
       if (rollingBufferRef.current.length > 80) {
         rollingBufferRef.current.shift()
       }
 
-      // Draw luminous amber hand-skeleton glow onto overlay canvas
       const canvas = canvasRef.current
       const video = videoRef.current
       if (canvas) {
@@ -906,58 +734,17 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
         }
         const ctx = canvas.getContext("2d")
         if (ctx) {
-          ctx.clearRect(0, 0, canvas.width, canvas.height)
-          if (hasHands && results.multiHandLandmarks) {
-            const CONNECTIONS = [
-              [0, 1], [1, 2], [2, 3], [3, 4],
-              [0, 5], [5, 6], [6, 7], [7, 8],
-              [5, 9], [9, 10], [10, 11], [11, 12],
-              [9, 13], [13, 14], [14, 15], [15, 16],
-              [13, 17], [17, 18], [18, 19], [19, 20],
-              [0, 17]
-            ]
-            const energized =
-              wordAutoStateRef.current.inStroke ||
-              captureStateRef.current === "recording" ||
-              continuousInStrokeRef.current
-            const TIPS = new Set([4, 8, 12, 16, 20])
-            ctx.save()
-            ctx.shadowColor = energized ? "rgba(255, 166, 109, 0.95)" : "rgba(255, 138, 61, 0.75)"
-            ctx.shadowBlur = energized ? 18 : 10
-            ctx.strokeStyle = energized ? "rgba(255, 166, 109, 1)" : "rgba(255, 138, 61, 0.92)"
-            ctx.lineWidth = energized ? 3.4 : 2.6
-            ctx.lineCap = "round"
-            ctx.lineJoin = "round"
-            results.multiHandLandmarks.forEach((hand) => {
-              CONNECTIONS.forEach(([s, e]) => {
-                const p1 = hand[s]
-                const p2 = hand[e]
-                if (p1 && p2) {
-                  ctx.beginPath()
-                  ctx.moveTo(p1.x * canvas.width, p1.y * canvas.height)
-                  ctx.lineTo(p2.x * canvas.width, p2.y * canvas.height)
-                  ctx.stroke()
-                }
-              })
-              hand.forEach((pt, idx) => {
-                const tip = TIPS.has(idx)
-                ctx.beginPath()
-                ctx.arc(pt.x * canvas.width, pt.y * canvas.height, idx === 0 ? 5.2 : tip ? 4.8 : 3.4, 0, 2 * Math.PI)
-                ctx.fillStyle = idx === 0 ? "#FB6A18" : tip ? (energized ? "#FFFFFF" : "#FFE7B3") : "#FFF8EB"
-                ctx.fill()
-                if (tip) {
-                  ctx.beginPath()
-                  ctx.arc(pt.x * canvas.width, pt.y * canvas.height, energized ? 9 : 7, 0, 2 * Math.PI)
-                  ctx.strokeStyle = energized ? "rgba(255, 166, 109, 0.6)" : "rgba(255, 138, 61, 0.35)"
-                  ctx.lineWidth = 1.4
-                  ctx.stroke()
-                  ctx.strokeStyle = energized ? "rgba(255, 166, 109, 1)" : "rgba(255, 138, 61, 0.92)"
-                  ctx.lineWidth = energized ? 3.4 : 2.6
-                }
-              })
-            })
-            ctx.restore()
-          }
+          const energized =
+            wordAutoStateRef.current.inStroke ||
+            captureStateRef.current === "recording" ||
+            continuousInStrokeRef.current
+          drawHandSkeleton(
+            ctx,
+            canvas.width,
+            canvas.height,
+            hasHands ? results.multiHandLandmarks : undefined,
+            energized
+          )
         }
       }
 
@@ -991,7 +778,7 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
       if (modeRef.current === "Word" && captureStateRef.current === "idle") {
         const w = wordAutoStateRef.current
         if (!w.inStroke) {
-          if (hasHands && disp >= 0.014 && nowTs >= w.cooldownUntilMs && !isInferencingRef.current) {
+          if (shouldStartStroke(w, hasHands, disp, nowTs, isInferencingRef.current)) {
             const leadIn = rollingBufferRef.current.slice(-4, -1).filter((f) => f.hasHand)
             w.inStroke = true
             w.frames = [...leadIn, entry]
@@ -1005,29 +792,18 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
           w.frames.push(entry)
           if (hasHands) {
             w.lastHandMs = nowTs
-            if (disp >= 0.011) {
+            if (disp >= STROKE_MOTION_DISPLACEMENT) {
               w.lastMotionMs = nowTs
             }
           }
-          const activeCount = w.frames.reduce((acc, f) => acc + (f.hasHand ? 1 : 0), 0)
-          const handDroppedPause = !hasHands && nowTs - w.lastHandMs >= 380 && activeCount >= 5
-          const holdPause =
-            hasHands &&
-            nowTs - w.lastMotionMs >= 460 &&
-            nowTs - w.startMs >= 520 &&
-            activeCount >= 6
-          const maxLenReached = w.frames.length >= 64 || nowTs - w.startMs >= 1800
-
-          if (!isInferencingRef.current && (handDroppedPause || holdPause || maxLenReached)) {
-            const cutoffMs = Math.max(w.lastMotionMs, w.lastHandMs) + 120
-            const strokeFrames = w.frames.filter((f) => f.t <= cutoffMs)
-            const finalFrames = strokeFrames.length >= 5 ? strokeFrames : [...w.frames]
+          if (!isInferencingRef.current && isStrokeComplete(w, hasHands, nowTs)) {
+            const finalFrames = strokeFramesToPredict(w)
             w.inStroke = false
             w.frames = []
-            w.cooldownUntilMs = nowTs + 650
+            w.cooldownUntilMs = nowTs + STROKE_COOLDOWN_MS
             setIsStrokeActive(false)
             void predictWordSequence(finalFrames, "auto")
-          } else if (w.frames.length > 72) {
+          } else if (w.frames.length > STROKE_ABANDON_FRAMES) {
             w.inStroke = false
             w.frames = []
             setIsStrokeActive(false)
@@ -1036,13 +812,7 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
       }
 
       const now = performance.now()
-      const intervalMs =
-        modeRef.current === "Fingerspelling"
-          ? 260
-          : modeRef.current === "Continuous"
-            ? 210
-            : 480
-      if (now - lastInferenceTimeRef.current >= intervalMs && !isInferencingRef.current) {
+      if (now - lastInferenceTimeRef.current >= inferenceIntervalMs(modeRef.current) && !isInferencingRef.current) {
         lastInferenceTimeRef.current = now
         void runBackendInference()
       }
@@ -1144,10 +914,7 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
         !navigator.mediaDevices ||
         !navigator.mediaDevices.getUserMedia
       ) {
-        setCameraError({
-          code: "unsupported",
-          message: "Camera access requires a supported browser on localhost or HTTPS."
-        })
+        setCameraError(UNSUPPORTED_CAMERA_ERROR)
         setIsStreaming(false)
         setFps(null)
         return
@@ -1256,32 +1023,7 @@ export function useAslRecognition(initialMode: RecognitionMode = "Continuous") {
       } catch (err: unknown) {
         if (!isMountedRef.current) return
         stopTracks()
-        const errObj = err as { name?: string; message?: string } | null
-        const name = errObj?.name || ""
-        let parsed: CameraErrorState
-        if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-          parsed = {
-            code: "permission-denied",
-            message:
-              "Camera permission is blocked. Enable webcam access in browser settings and retry."
-          }
-        } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-          parsed = {
-            code: "not-found",
-            message: "No webcam device detected on this machine."
-          }
-        } else if (name === "NotReadableError" || name === "TrackStartError") {
-          parsed = {
-            code: "device-busy",
-            message: "Camera is currently in use by another application."
-          }
-        } else {
-          parsed = {
-            code: "unknown",
-            message: errObj?.message || "Unable to start webcam stream."
-          }
-        }
-        setCameraError(parsed)
+        setCameraError(toCameraError(err))
       }
     },
     [selectedDeviceId, stopTracks, enumerateCameras, initMediaPipe, startLoop]
