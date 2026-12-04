@@ -28,8 +28,48 @@ On the full **ASL Citizen test set (32,941 clips from 11 signers never seen in t
 
 ---
 
+## 🎯 Chosen Vertical
+
+**Vertical:** Accessibility and inclusive communication: an assistant that helps Deaf and hard-of-hearing people be understood.
+
+**Persona:** a Deaf or hard-of-hearing person who signs ASL and wants to talk with hearing people who don't know sign language, plus learners who want to practise ASL. SignBridge works as their assistant: it watches the signs, works out what they mean, and turns them into English text and speech.
+
+---
+
+## 🧭 Approach & Logic
+
+SignBridge is more than a fixed classifier. It changes what it does based on the user's context:
+
+| Context | What SignBridge decides |
+|---|---|
+| **Kind of signing** | The user picks Word, Continuous or Fingerspelling mode. Each mode uses its own model, vocabulary and inference rate (about every 480 ms, 210 ms or 260 ms). |
+| **Hand motion** | In Word mode, a sign starts when the hands move. It ends when the hands drop, hold still, or reach the maximum length. Only the frames of that sign are sent for prediction. |
+| **Hands in view** | Two hand slots follow each hand between frames. Empty slots are zero-filled, so one-handed and two-handed signs both work. |
+| **Confidence** | A NO_SIGN detector filters out idle movement. Top-5 candidates are shown with confidence, so unsure results can be told apart from sure ones. |
+| **The individual user** | The Custom Sign Learner learns a user's own signs from 3 samples, with no retraining. A quality check rejects bad samples. |
+| **Producing a sentence** | Recognised glosses are turned into English with ASL grammar rules first, with an LLM as fallback. Offline TTS can then speak the result. |
+
+### How it works
+
+1. The browser captures the webcam feed. MediaPipe extracts 21 3D landmarks per hand. During live recognition, only these landmarks are sent to the server, never the video frames.
+2. The frontend segments signs, packs the frames and calls the FastAPI backend.
+3. The backend normalises the landmarks into 476 kinematic features per frame. It runs the Conformer + BiGRU ensemble (ONNX) and returns the ranked glosses.
+4. The UI shows the result, builds a sentence, translates it, and can speak it aloud.
+
+### Assumptions
+
+- The user signs **American Sign Language (ASL)**, not ISL or BSL, and mostly uses the 2,731 glosses in ASL Citizen.
+- A webcam is available, with reasonable lighting and the hands in frame.
+- Recognition uses **hand landmarks only**. Facial expressions and body pose, which carry grammar in ASL, are not modelled.
+- A modern browser with WebAssembly support runs MediaPipe on the client side.
+- Translation and speech work best-effort. The rule-based path works offline, and the LLM fallback needs network access.
+
+---
+
 ## 📖 Table of Contents
 
+- [🎯 Chosen Vertical](#-chosen-vertical)
+- [🧭 Approach & Logic](#-approach--logic)
 - [🚀 Quick Start](#-quick-start)
 - [✨ Features](#-features)
 - [🧠 Model Architecture](#-model-architecture)
